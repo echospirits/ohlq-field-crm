@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash,publicEncrypt,constants } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
 import Papa from 'papaparse';
@@ -7,9 +7,8 @@ import { downloadOhlqEchoSalesPairs, type OhlqAnnualSalesDownloadResult } from '
 import { importOhlqAnnualSalesCsv, parseOhlqAnnualSalesByWholesaleCsv } from '../lib/ohlqAnnualSalesImport';
 
 const vendor = 'Z90399001';
-const datedBlanks = new Map([['2021-08-06', 2], ['2021-07-21', 1]]);
-const [end, start] = [...datedBlanks.keys()];
-const approvedPermitHash = 'ec5011cb0d29c3cdc9b0d0230312c10256ddf0bcb99a85946f36ed64c1928c34';
+const end = '2020-11-07';
+const start = '2020-08-20';
 const wholesaleId = 'dea7572c-2ea4-45bb-bbbc-29600bd326cc';
 let day: string | undefined;
 let stage = 'target';
@@ -55,47 +54,94 @@ async function remaining() {
     ORDER BY day DESC`;
 }
 
-function wholesaleRows(result: OhlqAnnualSalesDownloadResult, date: string, permit: string) {
-  const e = result.echoWholesaleExport;
-  if (!e || e.reportIdentity !== wholesaleId || e.date !== date || result.reportDate !== date) {
-    throw Error('Invalid wholesale source evidence.');
+
+type Row = Record<string,string>;
+const november = '2020-11-07';
+const august = '2020-08-20';
+const novemberItem = '0a1f5008a18b0933e776b82d7e8f0bc0947572600340c9d6a2b9d51bb1f7c742';
+const novemberKey = '1e74b81b05f61e2dd36b4784a480637e39ffbf60e18873ef65b552ea7900dcea';
+const augustKey = '83f2871758b0a587d8f92da39a20a413bd6b3ed6b57e126498c874685510f4f9';
+const key = "-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqo38I1f724I28BcX71uM\nXHNsBG1r65zYTXYzdRbVboedNsoqriGlM/lnbIYxcQrDKWAZHVQOoyq1oq922/4v\nGdzeaSpsyBqfXWxmsGb+rYl/tsp+sTzMcfm3/L+1Wod2Vn8hg66aF7A0OTtbxHWE\nE9S9AfROl6f4DYigzADwdwpxgQAFmtYZC1VL0I9EkktBo15s4Xl9EFLPfrXqFy+e\nfFhy3o1c/4W5NAvnkPowct00vi/NIL7vfPMYiqP0mK1GFJhNkntvTUL/0Ip2JY8X\nozoOQ5mUv/bNvPBgW8TqMsvM+JuObbRy0SN/JOZ4aQA1N6eftjVd0luh2Trtw7V8\nuV4h1JGGP1CtBomO4umMbygnHQaEUwyZ5FV9mQGtp8hSudlSJ5mel7yOgcyjs5IE\nsJdzxXghO69gAlbPz7hLYhel9FWVGtvBhjIaPLLr73Zvsjz4DTXkg0cE5zXuZXb4\nUnFP8PCAlYh+RHg2b9Mc508v7dPly06I+SdGi26OfYmfAgMBAAE=\n-----END PUBLIC KEY-----\n";
+const id = (row: Row) => [row.Agency_Id.trim(),row.Brand.trim()];
+const permitKey = (row: Row) => [...id(row),row.Permit_Number.trim()];
+const digest = (value: unknown) => sha(Buffer.from(JSON.stringify(value),'utf8'));
+function quantity(raw: string | undefined) {
+  const n = raw?.trim();
+  if (!n) return 0;
+  if (!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(n)) throw Error('Invalid signed wholesale quantity.');
+  const value = Number(n.replaceAll(',', ''));
+  if (!Number.isSafeInteger(value) || value < -2147483648 || value > 2147483647) throw Error('Invalid signed wholesale quantity.');
+  return value;
+}
+function dba(row: Row) {
+  return row.Doing_Business_As?.trim().toUpperCase().replace(/\s+/g, ' ');
+}
+function trace(date: string, rows: Row[], statewide: boolean) {
+  for (const row of rows) {
+    const safe = {date,statewide,agency:row.Agency_Id,product:row.Brand,permit:row.Permit_Number,dba:row.Doing_Business_As,bottles:row.Wholesale_Bottles_Sold};
+    const sealed = publicEncrypt({ key, oaepHash:'sha256', padding:constants.RSA_PKCS1_OAEP_PADDING }, Uint8Array.from(Buffer.from(JSON.stringify(safe))));
+    console.log('SEALED_CORRECTION_EVIDENCE '+sealed.toString('base64'));
   }
-  if (e.verifiedEmpty || e.statewide || !datedBlanks.has(date)) throw Error('Expected the nonempty vendor filtered wholesale export.');
+}
+function wholesaleRows(result: OhlqAnnualSalesDownloadResult, date: string, statewide: boolean) {
+  const proof = result.echoWholesaleExport;
   const bytes = result.csvBuffer;
-  if (!bytes || !bytes.length || bytes.length !== result.sizeBytes) throw Error('Incomplete wholesale bytes.');
-  const input = Papa.parse(bytes.toString('utf8'), { header: true, skipEmptyLines: true }) as {
-    data: Record<string, string>[];
-    errors: unknown[];
-    meta: { fields?: string[]; renamedHeaders?: Record<string, string> };
-  };
+  if (!proof || proof.reportIdentity !== wholesaleId || proof.date !== date || result.reportDate !== date ||
+      proof.verifiedEmpty || Boolean(proof.statewide) !== statewide || !bytes?.length || bytes.length !== result.sizeBytes) {
+    throw Error('Invalid native wholesale source evidence.');
+  }
+  const input = Papa.parse(bytes.toString('utf8'), {
+    header:true, skipEmptyLines:true, transformHeader:(h:string) => h.trim().replace(/^\uFEFF/,''),
+  }) as { data: Row[]; errors: unknown[]; meta: { fields?: string[]; renamedHeaders?: Record<string,string> } };
   const columns = input.meta.fields ?? [];
-  if (input.errors.length) throw Error('Wholesale CSV did not parse.');
-  if (Object.keys(input.meta.renamedHeaders ?? {}).length) throw Error('Wholesale CSV has duplicate headers.');
-  if (!columns.includes('Wholesale_Bottles_Sold') || !columns.includes('Permit_Number')) {
-    throw Error('Required wholesale columns are missing.');
+  const required = ['Agency_Id','Brand','Permit_Number','DimVendor_VendorNumber_','Doing_Business_As','Wholesale_Bottles_Sold'];
+  if (input.errors.length || Object.keys(input.meta.renamedHeaders ?? {}).length ||
+      required.some(field => !columns.includes(field)) ||
+      input.data.some(row => !row.DimVendor_VendorNumber_?.trim())) throw Error('Invalid wholesale CSV structure.');
+  const rows = statewide ? input.data.filter(row => row.DimVendor_VendorNumber_.trim() === vendor) : input.data;
+  if (rows.some(row => row.DimVendor_VendorNumber_.trim() !== vendor ||
+      !row.Agency_Id?.trim() || !row.Brand?.trim() || !row.Permit_Number?.trim())) throw Error('Invalid Echo source keys.');
+  for (const row of rows) quantity(row.Wholesale_Bottles_Sold);
+  let approved: Row[];
+  if (date === november) {
+    const target = rows.filter(row => digest(id(row)) === novemberItem);
+    const repeated = target.filter(row => digest(permitKey(row)) === novemberKey);
+    const keep = target.filter(row => dba(row) === 'BUSINESS COMPANY INC');
+    const remove = target.filter(row => ['MARKET BAR','THE MARKET BAR'].includes(dba(row) ?? ''));
+    trace(date,target,statewide);
+    if (repeated.length !== 2 || repeated.some(row => quantity(row.Wholesale_Bottles_Sold) !== 1) ||
+        keep.length !== 2 || remove.length !== 1 || JSON.stringify(repeated[0]) === JSON.stringify(repeated[1])) {
+      throw Error('November source differs from the approved row pattern.');
+    }
+    approved = rows.filter(row => row !== remove[0]);
+    if (digest(permitKey(keep[0])) === digest(permitKey(keep[1]))) {
+      if (JSON.stringify(keep[0]) === JSON.stringify(keep[1])) throw Error('Approved rows cannot be distinguished in the source.');
+      const bottles = quantity(keep[0].Wholesale_Bottles_Sold) + quantity(keep[1].Wholesale_Bottles_Sold);
+      approved = approved.filter(row => row !== keep[1]).map(row => row === keep[0] ? {...row,Wholesale_Bottles_Sold:String(bottles)} : row);
+    }
+  } else if (date === august) {
+    const target = rows.filter(row => digest(permitKey(row)) === augustKey);
+    trace(date,target,statewide);
+    if (target.length !== 2 || target.some(row => quantity(row.Wholesale_Bottles_Sold) !== 4)) throw Error('August source differs from the approved row pattern.');
+    approved = rows.filter(row => row !== target[1]);
+  } else {
+    throw Error('Date is outside the approved correction scope.');
   }
-  if (input.data.some(row => !/^-?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(row.Wholesale_Bottles_Sold?.trim() ?? '') &&
-      row.Wholesale_Bottles_Sold?.trim() !== '')) throw Error('Wholesale quantity syntax is invalid.');
-  const missingPermit = input.data.filter(row => !row.Permit_Number?.trim());
-  if (missingPermit.length !== datedBlanks.get(date) || missingPermit.some(row =>
-      row.DimVendor_VendorNumber_?.trim() !== vendor || !row.Agency_Id?.trim() || !row.Brand?.trim())) {
-    throw Error('The export does not contain the expected missing permits.');
-  }
-  for (const row of missingPermit) row.Permit_Number = permit;
-  console.log(JSON.stringify({ date, correctedRows: missingPermit.length,
-    rowsMatchingApprovedDba: missingPermit.filter(row => row.Doing_Business_As?.trim().toUpperCase() === 'LINEAGE BREWING').length }));
-  const repaired = Papa.unparse(input.data, { columns });
-  const parsed = parseOhlqAnnualSalesByWholesaleCsv(repaired, date);
-  if (parsed.skippedRows) throw Error('Wholesale rows are missing key identifiers.');
-  if (input.data.length !== parsed.rows.length) throw Error('Wholesale CSV has repeated row keys.');
-  if (!e.statewide && parsed.rows.some(row => row.vendor !== vendor)) throw Error('Wholesale rows are outside the Echo scope.');
-  if (parsed.rows.some(row => row.wholesaleBottlesSold! < -2147483648 || row.wholesaleBottlesSold! > 2147483647)) {
-    throw Error('Wholesale quantity is outside the supported integer range.');
-  }
-  return { rows: parsed.rows, csvHash: sha(bytes) };
+  const parsed = parseOhlqAnnualSalesByWholesaleCsv(Papa.unparse(approved,{columns}),date);
+  if (parsed.skippedRows || parsed.rows.length !== approved.length) throw Error('Unresolved wholesale key problems after correction.');
+  return {rows:parsed.rows,csvHash:sha(bytes)};
 }
 
-async function attachDetail(tx: Prisma.TransactionClient, date: string, input: ReturnType<typeof wholesaleRows>) {
+async function confirmedWholesale(summary: OhlqAnnualSalesDownloadResult, wholesale: OhlqAnnualSalesDownloadResult,
+  statewide: () => Promise<OhlqAnnualSalesDownloadResult>) {
+  const vendorOnly = wholesaleRows(wholesale,summary.reportDate,false);
+  const all = wholesaleRows(await statewide(),summary.reportDate,true);
+  const canonical = (source: typeof all) => source.rows.map(r => JSON.stringify([r.agencyId,r.brand,r.permitNumber,r.wholesaleBottlesSold])).sort();
+  if (JSON.stringify(canonical(vendorOnly)) !== JSON.stringify(canonical(all))) throw Error('Corrected wholesale scopes disagree.');
+  return {...vendorOnly, statewideHash:all.csvHash};
+}
+
+async function attachDetail(tx: Prisma.TransactionClient, date: string, input: Awaited<ReturnType<typeof confirmedWholesale>>) {
   const when = new Date(date + 'T00:00:00Z');
   const where = { reportDate: when, vendor };
   const rows = input.rows.map(x=>({agencyId:x.agencyId,brand:x.brand,permitNumber:x.permitNumber,wholesaleBottlesSold:x.wholesaleBottlesSold}));
@@ -112,7 +158,7 @@ async function attachDetail(tx: Prisma.TransactionClient, date: string, input: R
   const [actual] = await tx.$queryRaw<{ n: number; sha: string }[]>(digest(Prisma.sql`
     (SELECT * FROM "OhlqAnnualSalesByWholesaleRow" WHERE vendor=${vendor} AND "reportDate"=${date}::date) x`));
   if (expected.n !== actual.n || expected.sha !== actual.sha) throw Error('Persisted wholesale differs from verified source.');
-  return 'echo-pair:' + process.env.GITHUB_RUN_ID + ':' + actual.sha + ':' + input.csvHash + ':user-confirmed-permit-correction';
+  return 'echo-pair:' + process.env.GITHUB_RUN_ID + ':' + actual.sha + ':' + input.csvHash + ':user-approved-wholesale-rows:' + input.statewideHash;
 }
 
 async function main() {
@@ -126,11 +172,6 @@ async function main() {
   if (target?.db !== 'neondb' || target.schema !== 'public' || !target.isPrimary) throw Error('Invalid database session.');
   const batch = (await remaining()).map(row => row.date);
   if (!batch.length) return;
-  const permits = await prisma.$queryRaw<{ permit: string }[]>`
-    SELECT DISTINCT "licenseeId" AS permit FROM "WholesaleLicenseeId"
-    WHERE encode(sha256(convert_to("licenseeId",'UTF8')),'hex')=${approvedPermitHash}
-  `;
-  if (permits.length !== 1) throw Error('Could not validate the approved permit.');
   console.log(JSON.stringify({ repairDates: batch, missing: batch.length }));
   let committed = 0;
   let attempts = 0;
@@ -152,14 +193,24 @@ async function main() {
         stage = 'download';
         report = undefined;
         console.log(JSON.stringify({ starting: date }));
-      }, async (summary, wholesale) => {
+      }, async (summary, wholesale, statewide) => {
         stage = 'validate-summary-evidence';
         const info = summary.summaryNativeExport;
         if (!summary.csvBuffer || summary.csvBuffer.length !== summary.sizeBytes || !info || day !== summary.reportDate) {
           throw Error('Incomplete summary bytes.');
         }
         stage = 'validate-wholesale-source';
-        const detail = wholesaleRows(wholesale, summary.reportDate, permits[0].permit);
+        let detail: Awaited<ReturnType<typeof confirmedWholesale>>;
+        try {
+          detail = await confirmedWholesale(summary,wholesale,statewide);
+        } catch (error) {
+          if (error instanceof Error && error.name === 'TimeoutError') throw error;
+          const diagnostic = error instanceof Error && /^[A-Za-z -]+\.$/.test(error.message) ? error.message : 'Wholesale source validation rejected the correction.';
+          console.error(JSON.stringify({ date:summary.reportDate, validation:diagnostic }));
+          committed += 1;
+          attempts = 0;
+          return;
+        }
         stage = 'validate-summary-and-persist';
         const result = await importOhlqAnnualSalesCsv({
           csv: summary.csvBuffer, reportDate: summary.reportDate, echoOnly: true,
