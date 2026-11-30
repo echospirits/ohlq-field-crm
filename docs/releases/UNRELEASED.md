@@ -1,5 +1,9 @@
 # Unreleased
 
+## Monthly bottle sales include MTD — November 30, 2026
+
+The production Monthly Bottle Sales table includes the current month, labels it **(MTD)**, and shows its certified sales through-date. Chronological sorting and product drill-down are retained. The dedicated monthly source applies the existing three item exclusions and uses the same certified MTD cutoff as Sales Stats; historical reporting and YTD definitions remain unchanged. Missing current coverage stays unknown, and certified zero sales remain zero. See [scope and verification](echo-monthly-mtd-2026-11-30.md).
+
 ## Faster Board KPI bottle queries — November 25, 2026
 
 The production reporting status query now reuses each live daily certification and complete-month calculation within the same query. This removes repeated full-history validation while preserving all existing counts, coverage/YTD flags, source clocks, security barriers and reader permissions. The change is one SQL view replacement; no cache refresh job, compute upgrade or application version change is included. See [measurements and verification](echo-dashboard-performance-2026-11-25.md).
