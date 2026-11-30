@@ -1,4 +1,4 @@
-name: Echo August 20 and November 7, 2020 production permit correction
+name: Echo November 7, 2020 production permit correction
 
 on:
   create:
@@ -11,7 +11,7 @@ jobs:
   worker:
     if: >-
       github.repository == 'echospirits/ohlq-field-crm' &&
-      github.ref == 'refs/heads/codex/echo-two-2020-wholesale-corrections' &&
+      github.ref == 'refs/heads/codex/echo-november-2020-dba-correction' &&
       (github.event_name == 'workflow_dispatch' || (github.event_name == 'create' && github.event.ref_type == 'branch'))
     concurrency:
       group: ohlq-annual-sales-sync-production
@@ -35,7 +35,7 @@ jobs:
         run: npm run typecheck
       - name: Install the existing loader's Chromium
         run: node scripts/retry-ohlq-command.cjs -- npx --no-install playwright install --with-deps chromium
-      - name: Validate and reconcile August 20 and November 7, 2020 only
+      - name: Validate and reconcile November 7, 2020 only
         id: backfill
         env:
           APP_ENV: production

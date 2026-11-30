@@ -8,7 +8,7 @@ import { importOhlqAnnualSalesCsv, parseOhlqAnnualSalesByWholesaleCsv } from '..
 
 const vendor = 'Z90399001';
 const end = '2020-11-07';
-const start = '2020-08-20';
+const start = end;
 const wholesaleId = 'dea7572c-2ea4-45bb-bbbc-29600bd326cc';
 let day: string | undefined;
 let stage = 'target';
@@ -34,7 +34,7 @@ const emptyHash = '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b
 async function remaining() {
   return prisma.$queryRaw<{ date: string }[]>`
     WITH summary AS (${summarySignatures}), detail AS (${detailSignatures}),
-    dates(day) AS (VALUES (${end}::date), (${start}::date))
+    dates(day) AS (VALUES (${end}::date))
     SELECT to_char(day,'YYYY-MM-DD') AS date
     FROM dates LEFT JOIN "EchoBottleSalesDayCoverage" c ON c."reportDate"=day
     LEFT JOIN summary s ON s."reportDate"=day LEFT JOIN detail w ON w."reportDate"=day
@@ -106,11 +106,12 @@ function wholesaleRows(result: OhlqAnnualSalesDownloadResult, date: string, stat
   if (date === november) {
     const target = rows.filter(row => digest(id(row)) === novemberItem);
     const repeated = target.filter(row => digest(permitKey(row)) === novemberKey);
-    const keep = target.filter(row => dba(row) === 'BUSINESS COMPANY INC');
-    const remove = target.filter(row => ['MARKET BAR','THE MARKET BAR'].includes(dba(row) ?? ''));
-    trace(date,target,statewide);
+    const keep = rows.filter(row => dba(row) === 'BUSINESS COMPANY INC');
+    const remove = target.filter(row => ['DBA MARKET BAR','MARKET BAR','THE MARKET BAR'].includes(dba(row) ?? ''));
+    trace(date,[...new Set([...target,...keep])],statewide);
     if (repeated.length !== 2 || repeated.some(row => quantity(row.Wholesale_Bottles_Sold) !== 1) ||
-        keep.length !== 2 || remove.length !== 1 || JSON.stringify(repeated[0]) === JSON.stringify(repeated[1])) {
+        keep.length !== 2 || remove.length !== 1 || !repeated.includes(remove[0]) ||
+        !repeated.some(row => keep.includes(row)) || JSON.stringify(repeated[0]) === JSON.stringify(repeated[1])) {
       throw Error('November source differs from the approved row pattern.');
     }
     approved = rows.filter(row => row !== remove[0]);
