@@ -79,3 +79,13 @@ The first predictive market-selection layer runs beside the operational engine a
 Tenant-product sales are excluded from the category, price-lane, local-affinity, and market-depth components. This prevents current success from becoming circular evidence that an unplaced Agency is a strong prospect. Existing placement changes only the recommendation type; it does not increase fit.
 
 `AGENCY_MARKET_FIT_V1_SHADOW` remains shadow-only. It must accumulate complete forward outcomes and pass chronological, chain-aware validation before it can influence live recommendations. Missing report coverage produces lower confidence rather than a false zero. The next research layer can add verified ownership, chain/independent status, store format, demographics, and nearby-place context to the persisted snapshots without replacing the market-basket baseline.
+
+## Placement evidence
+
+The Placement tab browses eligible Echo products missing from the latest reconciled Ohio inventory snapshot. It uses stored market-fit pairs to find accounts and products. The unfiltered view includes pairs with usable market evidence or earlier placement evidence. Account and product search can also surface pairs with limited market evidence. The tab lists candidates by account and product, with Ohio craft volume shown as supporting context.
+
+- **Past placement.** Show net Echo retail bottles per 30 observed in-stock days using up to 180 days of retained inventory. The denominator counts positive-stock observations on dates with verified sales coverage. Older sale activity can establish a trial even when inventory history cannot supply a rate. Wholesale activity can identify a past placement, while wholesale units are excluded from retail rates.
+- **New placement.** Show the SKU’s statewide retail rate over up to 90 days ending on the most recent date with verified sales and inventory coverage. The rate pools bottles and observed in-stock days across Ohio stores carrying the same SKU. The label reflects the available store records. Unavailable exposure stays distinct from a measured zero.
+- **Ohio craft comparisons.** Show recent retail sales of individually verified Ohio-produced items of the same style within 30% of the current catalog price per 750 mL. Product sources and the observed report window accompany the comparisons. The reviewed catalog is limited to supported styles. A lack of observed sales applies to those verified comparisons.
+
+Existing account, Log Visit and Worklist actions carry the selected product and store. The existing operational Placement recommendation state and its history remain available in All actions. This view requires no new refresh job or schema migration.

@@ -1,5 +1,9 @@
 # Unreleased
 
+## Retail Placement evidence — December 8, 2026
+
+Placement shows eligible products missing from a store’s current Ohio assortment. Past placements lead with observed retail sell-through, while new placements show the statewide rate for the same SKU. Verified Ohio craft comparisons include product sources and sales coverage. See [0.15.21](0.15.21.md).
+
 ## Supplies barrel purchase discovery — December 8, 2026
 
 The Production purchase scan looks for procurement correspondence about empty, used and filled barrels before a Dx5 alert or catalog match exists. See [0.15.20](0.15.20.md).
