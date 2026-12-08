@@ -14,13 +14,17 @@ export type SupplyMailDiscovery = {
 };
 const quoted = (value: string) => '"'+value.replace(/["\\\r\n]/g,' ').trim().slice(0,100)+'"';
 const suffix = (since: Date, includeSent: boolean) => ` after:${Math.floor(since.getTime()/1000)} -in:trash -in:spam${includeSent?'':' -in:sent'}`;
+const barrelTerms = '{barrel barrels cask casks cooperage cooperages bbl bbls}';
+const barrelPurchaseTerms = '{order purchase invoice quote price pricing availability available "for sale" ' +
+  '"we will take" "I will take" "we’ll take" "I’ll take" "we\'ll take" "I\'ll take" "please reserve" "ready for pickup"}';
+const barrelPurchaseQuery = `(${barrelTerms} ${barrelPurchaseTerms})`;
 export function buildSupplyPriorityQueries(since: Date, includeSent: boolean, context: SupplyMailDiscovery) {
   const senders=context.memberEmails.filter(value=>/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+$/i.test(value)).slice(0,30).map(value=>'from:'+quoted(value));
   const buyer=senders.length?`({${senders.join(' ')}} (order OR reorder OR replenishment OR "please proceed" OR pallet OR bags))`:'(in:sent ("production order" OR "raw material" OR "replenishment"))';
   const materials=[...new Set([...context.materials,...context.orderReferences])].filter(value=>value.trim().length>2).sort().slice(0,40).map(quoted);
   return {
     DX5:`from:no-reply@fx5.com subject:"Inventory Low"${suffix(since,includeSent)}`,
-    PRODUCTION_ORDERS:`(${buyer} OR (filename:pdf (proforma OR "order confirmation" OR "purchase order")))${suffix(since,includeSent)}`,
+    PRODUCTION_ORDERS:`(${buyer} OR (filename:pdf (proforma OR "order confirmation" OR "purchase order")) OR ${barrelPurchaseQuery})${suffix(since,includeSent)}`,
     MATERIALS:materials.length?`{${materials.join(' ')}}${suffix(since,includeSent)}`:null,
   };
 }
