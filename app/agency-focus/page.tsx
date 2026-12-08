@@ -1,13 +1,12 @@
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
-import { SubmitButton } from '../components/SubmitButton';
-import { AgencyProductOpportunityState, OpportunityStatus, SalesAccountType } from '@prisma/client';
+import { AgencyProductOpportunityState, OpportunityStatus } from '@prisma/client';
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { buildPageMetadata } from '../../lib/appBrand';
 import { requireUser } from '../../lib/auth';
 import { prisma } from '../../lib/prisma';
-import { updateAgencyOpportunity } from './actions';
 import { getUserDisplayName } from '../../lib/auth';
 import { ContextualActions } from '../components/ContextualActions';
 import { DataFreshnessBadge } from '../components/DataFreshnessBadge';
@@ -18,8 +17,9 @@ import { AGENCY_FOCUS_PAGE_SIZE, agencyFocusHref, agencyFocusPageNumber } from '
 import { getAgencyOpportunitySales90 } from '../../lib/agencyFocusSales';
 import { AgencyOpportunityInventoryCell } from '../components/AgencyOpportunityInventoryCell';
 import { AGENCY_OPPORTUNITY_SALES_LABEL, AgencyOpportunitySalesCell } from '../components/AgencyOpportunitySalesCell';
-import { TargetAccountControl } from '../components/TargetAccountControl';
 import { TargetAccountMarker } from '../components/TargetAccountMarker';
+import { AgencyOpportunitySecondaryActions } from './AgencyOpportunitySecondaryActions';
+import { RetailPlacementSection } from './RetailPlacementSection';
 import '../intelligence-browsing.css';
 
 export const metadata = buildPageMetadata('Retail Intelligence');
@@ -50,10 +50,19 @@ const actionableStates: AgencyProductOpportunityState[] = [
 
 const stringList = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
 
+type AgencyFocusQuery = { agencyId?: string; state?: string; q?: string; page?: string };
+
+function AgencyFocusFilters({ query, state }: { query: AgencyFocusQuery; state?: AgencyProductOpportunityState }) {
+  return <nav aria-label="Retail opportunity filters" className="opportunity-filters">
+    <Link aria-current={!state ? 'page' : undefined} className={!state ? 'active' : undefined} href={agencyFocusHref({ ...query, state: undefined, page: 1 })}>All actions</Link>
+    {actionableStates.map((value) => <Link aria-current={state === value ? 'page' : undefined} className={state === value ? 'active' : undefined} href={agencyFocusHref({ ...query, state: value, page: 1 })} key={value}>{stateLabels[value]}</Link>)}
+  </nav>;
+}
+
 export default async function AgencyFocusPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ agencyId?: string; state?: string; q?: string; page?: string }>;
+  searchParams?: Promise<AgencyFocusQuery>;
 }) {
   const currentUser = await requireUser();
   const { organizationId } = await requireFeatureForUser(currentUser, 'AGENCY_INTELLIGENCE');
@@ -63,6 +72,20 @@ export default async function AgencyFocusPage({
   const state = Object.values(AgencyProductOpportunityState).includes(query.state as AgencyProductOpportunityState)
     ? query.state as AgencyProductOpportunityState
     : undefined;
+  if (state === AgencyProductOpportunityState.PLACEMENT_OPPORTUNITY) {
+    return <div className="agency-focus-page">
+      <header className="page-heading page-header agency-focus-header"><h1>Retail Intelligence</h1></header>
+      <AgencyFocusFilters query={query} state={state} />
+      <div className="agency-focus-toolbar">
+        <AgencyFocusSearch value={search} />
+        {query.agencyId ? <span className="agency-focus-scope">Single retail view <Link href={agencyFocusHref({ state, q: search })}>Show all retail accounts</Link></span> : null}
+        {search ? <Link href={agencyFocusHref({ agencyId: query.agencyId, state })}>Clear search</Link> : null}
+      </div>
+      <Suspense key={agencyFocusHref(query)} fallback={<p role="status" aria-busy="true">Loading placement evidence…</p>}>
+        <RetailPlacementSection organizationId={organizationId} currentUserId={currentUser.id} query={query} search={search} page={page} />
+      </Suspense>
+    </div>;
+  }
   const [opportunities, users] = await Promise.all([prisma.agencyProductIntelligence.findMany({
     where: {
       organizationId,
@@ -116,10 +139,7 @@ export default async function AgencyFocusPage({
       <div><h1>Retail Intelligence</h1></div>
       <DataFreshnessBadge sourceDate={latestSourceDate} />
     </header>
-    <nav aria-label="Retail opportunity filters" className="opportunity-filters">
-      <Link aria-current={!state ? 'page' : undefined} className={!state ? 'active' : undefined} href={agencyFocusHref({ ...query, state: undefined, page: 1 })}>All actions</Link>
-      {actionableStates.map((value) => <Link aria-current={state === value ? 'page' : undefined} className={state === value ? 'active' : undefined} href={agencyFocusHref({ ...query, state: value, page: 1 })} key={value}>{stateLabels[value]}</Link>)}
-    </nav>
+    <AgencyFocusFilters query={query} state={state} />
     <div className="agency-focus-toolbar">
       <AgencyFocusSearch value={search} />
       <p className="agency-focus-count">{page > 1 || hasMore ? `Page ${page} · ${visibleOpportunities.length} actions${hasMore ? ' · More on next page' : ''}` : `${visibleOpportunities.length} matching ${visibleOpportunities.length === 1 ? 'action' : 'actions'}`} · Highest priority first</p>
@@ -150,13 +170,7 @@ export default async function AgencyFocusPage({
               context={{ accountName: item.agency.name, agencyId: item.agency.id, agencyProductIntelligenceId: item.id, productItemCode: item.itemCode, productName: item.itemName, reason: stringList(item.reasons).join(' '), returnTo, sourceLabel: `${stateLabels[item.opportunityState]} - ${item.itemName}`, sourceType: item.opportunityState }}
               currentUserId={currentUser.id} existingFollowUpId={item.worklistItems[0]?.id} users={actionUsers}
             />
-            <details className="compact-details intelligence-more-actions"><summary>More actions</summary>
-              <div className="intelligence-secondary-actions">
-                <TargetAccountControl accountType={SalesAccountType.AGENCY} externalAccountId={item.agency.id} isTargeting={targetedAgencyIds.has(item.agency.id)} returnTo={returnTo} />
-                <form action={updateAgencyOpportunity}><input name="id" type="hidden" value={item.id}/><SubmitButton className="secondary compact-btn" name="action" value="snooze">Snooze 14d</SubmitButton></form>
-                <details className="agency-focus-dismiss"><summary>Dismiss recommendation</summary><form action={updateAgencyOpportunity}><input name="id" type="hidden" value={item.id}/><select aria-label="Dismissal reason" name="reason" defaultValue="Not a fit"><option>Not a fit</option><option>Already handled</option><option>Wrong timing</option><option>Bad or missing data</option><option>Other</option></select><SubmitButton className="danger compact-btn" name="action" value="dismiss">Dismiss</SubmitButton></form></details>
-              </div>
-            </details>
+            <AgencyOpportunitySecondaryActions agencyId={item.agency.id} isTargeting={targetedAgencyIds.has(item.agency.id)} returnTo={returnTo} opportunityId={item.id} />
           </div></td>
         </tr>)}</tbody>
       </table>

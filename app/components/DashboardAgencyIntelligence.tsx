@@ -4,7 +4,6 @@ import { prisma } from '../../lib/prisma';
 
 const tiles = [
   ['Retail stockouts', AgencyProductOpportunityState.STOCKOUT, 'High-demand products at zero inventory'],
-  ['Placement opportunities', AgencyProductOpportunityState.PLACEMENT_OPPORTUNITY, 'High-fit products not currently carried'],
   ['Tasting opportunities', AgencyProductOpportunityState.ACTIVATION_OPPORTUNITY, 'D8 stores with inventory and activation potential'],
   ['Dead inventory', AgencyProductOpportunityState.DEAD_INVENTORY, 'Inventory without acceptable sell-through'],
 ] as const;
@@ -22,6 +21,7 @@ export async function DashboardAgencyIntelligence({ organizationId }: { organiza
     <div className="section-heading"><div><h2>Retail actions needing attention</h2></div><Link className="btn secondary compact-btn" href="/agency-focus">Open Retail Intelligence</Link></div>
     <div className="agency-dashboard-grid">
       {tiles.map(([label, state, detail], index) => <Link className="card agency-dashboard-tile" href={`/agency-focus?state=${state}`} key={state}><span>{label}</span><strong>{counts[index]}</strong><small>{detail}</small></Link>)}
+      <Link className="card agency-dashboard-tile" href="/agency-focus?state=PLACEMENT_OPPORTUNITY"><span>Retail placement</span><strong>Explore</strong><small>Compare sell-through and Ohio craft evidence</small></Link>
       <Link className="card agency-dashboard-tile" href="/agency-focus"><span>Retail accounts needing attention</span><strong>{agenciesNeedingAttention}</strong><small>Retail or connected restaurant action is available</small></Link>
     </div>
   </section>;
