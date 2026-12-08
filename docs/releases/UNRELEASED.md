@@ -1,5 +1,9 @@
 # Unreleased
 
+## Supplies barrel purchase discovery — December 8, 2026
+
+The Production purchase scan looks for procurement correspondence about empty, used and filled barrels before a Dx5 alert or catalog match exists. See [0.15.20](0.15.20.md).
+
 ## Monthly bottle sales include MTD — November 30, 2026
 
 The production Monthly Bottle Sales table includes the current month, labels it **(MTD)**, and shows its certified sales through-date. Chronological sorting and product drill-down are retained. The dedicated monthly source applies the existing three item exclusions and uses the same certified MTD cutoff as Sales Stats; historical reporting and YTD definitions remain unchanged. Missing current coverage stays unknown, and certified zero sales remain zero. See [scope and verification](echo-monthly-mtd-2026-11-30.md).

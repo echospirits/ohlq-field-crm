@@ -42,6 +42,22 @@ test('discovery is broad across suppliers, supports sent context and recursively
   assert.equal(parts.length, 4);
 });
 
+test('barrel procurement discovery requires buying context without a catalog match or low-stock alert', () => {
+  const since = new Date('2026-11-29T00:00:00Z');
+  const context = { memberEmails: [], materials: [], orderReferences: [] };
+  const query = buildSupplyPriorityQueries(since, true, context);
+  const barrelPurchase = query.PRODUCTION_ORDERS.match(/\(\{barrel barrels cask casks cooperage cooperages bbl bbls\} \{([^}]+)\}\)/);
+  assert.ok(barrelPurchase, 'barrel aliases and procurement terms must be required together');
+  for (const term of ['invoice', 'quote', 'pricing', 'availability', '"we will take"', '"ready for pickup"']) {
+    assert.ok(barrelPurchase[1].includes(term), term);
+  }
+  assert.ok(query.PRODUCTION_ORDERS.endsWith(` after:${since.getTime() / 1000} -in:trash -in:spam`));
+  assert.ok(buildSupplyPriorityQueries(since, false, context).PRODUCTION_ORDERS.endsWith(' -in:sent'));
+  assert.equal(query.MATERIALS, null);
+  assert.doesNotMatch(query.DX5, /barrel|bbl|cask|cooperage/);
+  assert.doesNotMatch(buildSupplyDiscoveryQuery(since, true), /barrel|bbl|cask|cooperage/);
+});
+
 test('Gmail temporary failures use bounded retry, Retry-After and a fixed origin without redirects', async () => {
   let calls = 0;
   const sleeps: number[] = [];
@@ -121,6 +137,45 @@ function mailboxFake() {
   }) as typeof fetch;
   return { db: db as unknown as PrismaClient, sources, sync, ingest, fetchImpl, listRequests: () => listRequests, removeMember: () => { monitored = false; },revokeConnection:()=>{connection.enabled=false;},removeManagement:()=>{role='USER';} };
 }
+
+test('an existing mailbox discovers barrel correspondence during its normal incremental scan', async () => {
+  process.env.SUPPLY_MAIL_INGESTION_ENABLED = 'true';
+  process.env.SUPPLY_MAIL_TOKEN_ENCRYPTION_KEY = 'sanitized-test-encryption-key-at-least-32-characters';
+  const fake = mailboxFake();
+  const lastIncrementalAt = new Date(Date.now() - 86400_000).toISOString();
+  fake.sync.backfillCompletedAt = new Date(lastIncrementalAt);
+  fake.sync.cursor = {
+    version: 2,
+    scans: { DX5: null, PRODUCTION_ORDERS: null, MATERIALS: null, BROAD: null },
+    completed: ['DX5', 'PRODUCTION_ORDERS', 'MATERIALS', 'BROAD'],
+    turn: 0,
+    lastIncrementalAt,
+    incremental: null,
+  };
+  const text = 'Price and availability for four empty oak casks and two filled bourbon barrels?';
+  const fetchImpl = (async (url) => {
+    const request = new URL(String(url));
+    if (request.pathname.endsWith('/messages')) {
+      assert.match(request.searchParams.get('q') ?? '', /\{barrel barrels cask casks cooperage cooperages bbl bbls\} \{[^}]*availability/);
+      return Response.json({ messages: [{ id: 'barrel-inquiry' }] });
+    }
+    assert.ok(request.pathname.endsWith('/barrel-inquiry'));
+    return Response.json({
+      id: 'barrel-inquiry',
+      internalDate: String(Date.now() - 60_000),
+      payload: { mimeType: 'text/plain', headers: [{ name: 'Subject', value: 'Oak casks' }], body: { data: Buffer.from(text).toString('base64url') } },
+    });
+  }) as typeof fetch;
+  const extract: typeof extractSupplyMessage = async (input) => {
+    assert.equal(input.text, text);
+    return emptyEvidence('QUOTE');
+  };
+  const result = await syncSupplyMailbox('tenant-one', 'user-one', fake.db, { fetchImpl, ingest: fake.ingest, extract });
+  assert.equal(result.catchupPhase, 'INCREMENTAL');
+  assert.equal(result.processed, 1);
+  assert.equal(fake.sources[0].messageId, 'barrel-inquiry');
+  assert.equal((fake.sources[0].extractedFacts as ExtractedSupply).kind, 'QUOTE');
+});
 
 test('malformed email source is queued independently while later messages still process', async () => {
   process.env.SUPPLY_MAIL_INGESTION_ENABLED = 'true';

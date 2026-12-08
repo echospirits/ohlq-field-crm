@@ -30,6 +30,8 @@ Automatic matching uses tenant-scoped catalog identity, explicit reviewed suppli
 
 Relevant mailbox discovery continues so new alerts and order updates can be found. Validated unmatched facts can be retained for bounded reconciliation when an older warning is discovered during a newest-first backfill. Unrelated purchases do not create operational orders or carrier registrations. Existing unrelated historical records remain stored and stay off the dashboard.
 
+Production purchase discovery searches for orders and procurement correspondence about empty, used and filled barrels. It recognizes barrel, cask, cooperage and BBL language even when the material has no Dx5 alert or catalog entry. A purchase still needs the existing authenticated evidence to open a card.
+
 Only current authored text and independently meaningful attachments establish new facts. Quoted history, logos and signature images cannot repeat an old order. Reprocessing legacy automatic evidence can quarantine unsupported purchases with an audit while retaining original records, independent current/manual evidence and explicit manual ignores.
 
 Attachment evidence uses stable message/MIME identity so changing download handles cannot restart its extraction on every resume. Original external keys remain preserved. Legacy documents are reused only through a unique message-bound identity; ambiguous same-name attachments stay separate for review.
