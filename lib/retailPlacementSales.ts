@@ -75,8 +75,20 @@ function toRate({ bottles, stockedDays, stores, from, through }: RateRow): Retai
   return { bottles, stockedDays, stores, from, through, bottlesPer30StockedDays: 30 * bottles / stockedDays };
 }
 
-async function verifyCoverage(organizationId: string, start: string, end: string, db: ReadDb) {
-  return db.$queryRaw<CoverageDay[]>(Prisma.sql`
+export function retailPlacementEchoFactsSql(date: Prisma.Sql) {
+  return Prisma.sql`
+    SELECT count(*) AS rows, coalesce(sum(s."retailBottlesSold"), 0) AS retail,
+      coalesce(sum(s."wholesaleBottlesSold"), 0) AS wholesale,
+      encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(
+        to_char(s."reportDate", 'YYYY-MM-DD'), s."agencyId", s.vendor, s.brand,
+        s."retailBottlesSold", s."wholesaleBottlesSold"
+      ) ORDER BY s."agencyId" COLLATE "C", s.vendor COLLATE "C", s.brand COLLATE "C")::text, '[]'), 'UTF8')), 'hex') AS fingerprint
+    FROM "OhlqAnnualSalesRow" s WHERE s."reportDate" = ${date} AND s.vendor = ${ECHO_VENDOR_ID}
+  `;
+}
+
+export function retailPlacementCoverageSql(organizationId: string, start: string, end: string) {
+  return Prisma.sql`
     WITH snapshot_days AS (
       SELECT "snapshotDate" AS date, count(*) AS rows
       FROM "OhlqAgencyInventorySnapshot"
@@ -93,15 +105,7 @@ async function verifyCoverage(organizationId: string, start: string, end: string
     ), echo_days AS (
       SELECT c."reportDate" AS date, c."completedAt"::text || '|' || c."expectedFactsSha256" AS revision
       FROM echo_receipts c
-      CROSS JOIN LATERAL (
-        SELECT count(*) AS rows, coalesce(sum(s."retailBottlesSold"), 0) AS retail,
-          coalesce(sum(s."wholesaleBottlesSold"), 0) AS wholesale,
-          encode(sha256(convert_to(coalesce(jsonb_agg(jsonb_build_array(
-            to_char(s."reportDate", 'YYYY-MM-DD'), s."agencyId", s.vendor, s.brand,
-            s."retailBottlesSold", s."wholesaleBottlesSold"
-          ) ORDER BY s."agencyId" COLLATE "C", s.vendor COLLATE "C", s.brand COLLATE "C")::text, '[]'), 'UTF8')), 'hex') AS fingerprint
-        FROM "OhlqAnnualSalesRow" s WHERE s."reportDate" = c."reportDate" AND s.vendor = ${ECHO_VENDOR_ID}
-      ) f
+      CROSS JOIN LATERAL (${retailPlacementEchoFactsSql(Prisma.sql`c."reportDate"`)}) f
       WHERE c.vendor = ${ECHO_VENDOR_ID} AND c."completedAt" <= CURRENT_TIMESTAMP
         AND c."sourceExportCompleted" AND c."sourceSkippedRows" = 0
         AND c."expectedRowCount" = f.rows AND c."expectedRetailBottles" = f.retail
@@ -118,7 +122,11 @@ async function verifyCoverage(organizationId: string, start: string, end: string
     )
     SELECT i.date::text AS day, i.revision AS "inventoryRevision", e.revision AS "echoRevision", f.revision AS "statewideRevision"
     FROM inventory_days i LEFT JOIN echo_days e USING (date) LEFT JOIN fallback_days f USING (date)
-  `);
+  `;
+}
+
+async function verifyCoverage(organizationId: string, start: string, end: string, db: ReadDb) {
+  return db.$queryRaw<CoverageDay[]>(retailPlacementCoverageSql(organizationId, start, end));
 }
 
 // Certification is independent of the page or search. The rate query rechecks

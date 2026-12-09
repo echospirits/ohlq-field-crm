@@ -91,3 +91,5 @@ The Placement tab browses eligible Echo products missing from the latest reconci
 Existing account, Log Visit and Worklist actions carry the selected product and store. The existing operational Placement recommendation state and its history remain available in All actions. This view requires no new refresh job or schema migration.
 
 On a retail account, **Intelligence → Products to investigate** uses the same scoped candidates, rates, and Ohio craft evidence. The panel lists products missing from the store’s confirmed assortment and links to the store’s full Placement list. **What sells here** continues to display the observed market basket. The daily market-fit refresh supplies account and product pairs to both views.
+
+The separate Ohio [retail placement shadow forecast](engineering/retail-placement-shadow.md) uses verified sales and inventory to forecast sell-through for the exact Echo SKU. It freezes the forecast before placement and compares it with the first 60 verified in-stock days. An authorized reviewer can inspect the outcomes in a read-only report. The processor is off by default and its results are for evaluation only.

@@ -4,10 +4,12 @@ import { runOhlqAnnualSalesWorkflow } from '../lib/ohlqAnnualSalesWorkflow';
 import { prisma } from '../lib/prisma';
 import { runOpportunityIntelligenceAfterImport } from '../lib/opportunityEngine';
 import { runAgencyMarketIntelligenceAfterImport } from '../lib/agencyMarketIntelligenceService';
+import { getOhlqAgencyInventoryObservationDate } from '../lib/ohlqAnnualSalesReport';
 import { OHLQ_PERMANENT_SALES_VENDOR_ID, pruneOhlqAnnualSalesRows } from '../lib/ohlqAnnualSalesRetention';
 import { toOhlqDateOnlyUtc } from '../lib/ohlqDataStatus';
 import { getOhlqReportStorageDirectories } from '../lib/ohlqReportStorage';
 import { resolveOhlqBackfillDates } from '../lib/ohlqLoadDates';
+import { runRetailPlacementShadowAfterImport } from '../lib/retailPlacementShadowImport';
 
 const getArgValue = (name: string) => {
   const index = process.argv.indexOf(name);
@@ -36,6 +38,9 @@ async function main() {
     // Evaluation rebuilds the retained sales ledger. Evaluate once at the latest
     // date after all backfill dates and inventory have loaded, then prune.
     const reportDate = dates.at(-1)!;
+    await runRetailPlacementShadowAfterImport({
+      observationDate: process.env.OHLQ_OBSERVATION_DATE || getOhlqAgencyInventoryObservationDate(),
+    });
     console.log(`Starting post-import opportunity intelligence for ${reportDate}.`);
     const assessmentRefresh = await runOpportunityIntelligenceAfterImport({ reportDate: toOhlqDateOnlyUtc(reportDate) });
     console.log(JSON.stringify(assessmentRefresh));
@@ -49,6 +54,7 @@ async function main() {
   }
 
   const failures: Array<{ reportDate: string; error: unknown }> = [];
+  const latestReportDate = dates.at(-1);
   for (const reportDate of dates) {
     console.log(`Starting OHLQ annual sales backfill for ${reportDate}.`);
     try {
@@ -60,6 +66,7 @@ async function main() {
         },
         reportDate,
         deferIntelligence: importOnly,
+        deferRetailPlacementShadow: reportDate !== latestReportDate,
       });
 
       console.log(
