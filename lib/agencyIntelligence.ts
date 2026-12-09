@@ -3,6 +3,7 @@ import {
   AGENCY_INTELLIGENCE_SCORING_VERSION,
   agencyIntelligenceConfig,
 } from './agencyIntelligenceConfig';
+import type { AgencyDeadInventoryEvidence } from './agencyDeadInventoryEvidence';
 
 export type IntelligenceBand = 'HIGH' | 'MEDIUM' | 'LOW' | 'INSUFFICIENT_DATA';
 export type InventoryState =
@@ -34,6 +35,14 @@ export type RecommendedAction =
   | 'MONITOR'
   | 'NO_ACTION';
 
+export type AgencyStockAvailability = {
+  status: 'RECENTLY_RESTOCKED' | 'INSUFFICIENT_HISTORY' | 'QUALIFIED';
+  verifiedInStockDays: number;
+  requiredInStockDays: number;
+  lastStockoutDate: string | null;
+  firstObservedStockAfterStockout: string | null;
+};
+
 export type AgencyProductSignals = {
   itemCode: string;
   itemName: string;
@@ -46,6 +55,7 @@ export type AgencyProductSignals = {
   retailSales30: number;
   historicalRetailSales: number;
   daysSinceLastSale: number | null;
+  stockAvailability: AgencyStockAvailability | null;
   peerAgencyCount: number;
   peerCarryPercent: number | null;
   peerAverageSales30: number | null;
@@ -121,6 +131,38 @@ const bandForScore = (score: number, highMinimum: number, mediumMinimum: number)
 const statusLooksAtRisk = (status: string | null) =>
   Boolean(status && /(inactive|discontinued|delist|pending removal|closeout)/i.test(status));
 
+export function isDeadInventoryCandidate(signals: Pick<
+  AgencyProductSignals, 'currentPlacement' | 'onHand' | 'minimum' | 'inventoryStatus' | 'retailSales30'
+>) {
+  const onHand = signals.onHand ?? 0;
+  return signals.currentPlacement &&
+    onHand >= agencyIntelligenceConfig.inventory.deadInventoryMinimumOnHand &&
+    (signals.minimum === null || onHand >= signals.minimum) &&
+    signals.retailSales30 <= 0 &&
+    !statusLooksAtRisk(signals.inventoryStatus);
+}
+
+export function assessAgencyStockAvailability(
+  evidence: AgencyDeadInventoryEvidence | undefined,
+  salesReportDate: Date,
+): AgencyStockAvailability {
+  const requiredInStockDays = agencyIntelligenceConfig.inventory.deadInventoryInStockDaysWithoutSale;
+  const verifiedInStockDays = evidence?.verifiedInStockDays ?? 0;
+  const firstStocked = evidence?.firstObservedStockAfterStockout;
+  // After enough calendar days have elapsed, missing observations are a coverage
+  // limitation rather than evidence of a recent restock.
+  const recentlyRestocked = firstStocked &&
+    salesReportDate.getTime() - firstStocked.getTime() < (requiredInStockDays - 1) * 86_400_000;
+  return {
+    status: verifiedInStockDays >= requiredInStockDays ? 'QUALIFIED'
+      : recentlyRestocked ? 'RECENTLY_RESTOCKED' : 'INSUFFICIENT_HISTORY',
+    verifiedInStockDays,
+    requiredInStockDays,
+    lastStockoutDate: evidence?.lastStockoutDate?.toISOString().slice(0, 10) ?? null,
+    firstObservedStockAfterStockout: firstStocked?.toISOString().slice(0, 10) ?? null,
+  };
+}
+
 export function calculateRetailFit(signals: AgencyProductSignals) {
   const rules = agencyIntelligenceConfig.fit;
   let score = 15;
@@ -170,12 +212,7 @@ export function calculateRetailFit(signals: AgencyProductSignals) {
   if (signals.wholesaleInfluenceBand === 'HIGH') score += 5;
   else if (signals.wholesaleInfluenceBand === 'MEDIUM') score += 3;
 
-  if (
-    (signals.onHand ?? 0) >= agencyIntelligenceConfig.inventory.deadInventoryMinimumOnHand &&
-    signals.retailSales30 === 0 &&
-    (signals.daysSinceLastSale ?? Number.POSITIVE_INFINITY) >=
-      agencyIntelligenceConfig.inventory.deadInventoryDaysWithoutSale
-  ) {
+  if (isDeadInventoryCandidate(signals) && signals.stockAvailability?.status === 'QUALIFIED') {
     score -= 20;
     reasons.push('Existing inventory has not shown recent sell-through');
   }
@@ -212,11 +249,9 @@ export function detectInventoryState(signals: AgencyProductSignals, fitBand: Int
     ((signals.minimum !== null && onHand < signals.minimum) ||
       (daysOfSupply !== null && daysOfSupply < rules.understockedDaysOfSupply))
   ) return 'UNDERSTOCKED';
-  if (
-    onHand >= rules.deadInventoryMinimumOnHand &&
-    signals.retailSales30 === 0 &&
-    (signals.daysSinceLastSale ?? Number.POSITIVE_INFINITY) >= rules.deadInventoryDaysWithoutSale
-  ) return 'DEAD_INVENTORY';
+  if (isDeadInventoryCandidate(signals)) {
+    return signals.stockAvailability?.status === 'QUALIFIED' ? 'DEAD_INVENTORY' : 'INSUFFICIENT_DATA';
+  }
   return 'HEALTHY';
 }
 
@@ -229,7 +264,8 @@ const isTastingOpportunity = (signals: AgencyProductSignals, fitScore: number, i
     signals.retailSales30 <= rules.maximumSales30 &&
     (signals.daysSinceLastVisit === null || signals.daysSinceLastVisit >= rules.noRecentVisitDays) &&
     inventoryState !== 'STOCKOUT' &&
-    inventoryState !== 'UNDERSTOCKED'
+    inventoryState !== 'UNDERSTOCKED' &&
+    inventoryState !== 'INSUFFICIENT_DATA'
   );
 };
 
@@ -287,7 +323,14 @@ export function analyzeAgencyProduct(signals: AgencyProductSignals): AgencyProdu
     }
   }
   if (inventoryState === 'MISSING_PLACEMENT') stateReasons.push('High fit with no current placement');
-  if (inventoryState === 'DEAD_INVENTORY') stateReasons.push(`${onHand} on hand with no recent sell-through`);
+  const availability = signals.stockAvailability;
+  if (availability && inventoryState === 'DEAD_INVENTORY') {
+    stateReasons.push(`${availability.verifiedInStockDays} verified in-stock days without a sale`);
+  }
+  if (availability && inventoryState === 'INSUFFICIENT_DATA') {
+    const status = availability.status === 'RECENTLY_RESTOCKED' ? 'Recently restocked' : 'Limited stock history';
+    stateReasons.push(`${status} · ${availability.verifiedInStockDays} of ${availability.requiredInStockDays} verified in-stock days`);
+  }
   if (tastingOpportunity) stateReasons.push('Inventory is available and no recent Retail visit is recorded');
 
   return {

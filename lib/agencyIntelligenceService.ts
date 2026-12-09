@@ -1,5 +1,6 @@
 import { retryDatabaseRead } from './databaseReadRetry';
 import { assertEchoOrganization } from './echoAccess';
+import { loadAgencyDeadInventoryEvidence } from './agencyDeadInventoryEvidence';
 import {
   AgencyProductOpportunityState,
   OhlqReportDataSource,
@@ -11,9 +12,11 @@ import {
 import {
   analyzeAgencyProduct,
   analyzeWholesaleInfluence,
+  assessAgencyStockAvailability,
   calculatePeerComparison,
   getMeaningfulAgencyChange,
   isActionableAgencyOpportunity,
+  isDeadInventoryCandidate,
   type AgencyProductAnalysis,
   type AgencyProductSignals,
   type IntelligenceBand,
@@ -306,6 +309,23 @@ export async function refreshAgencyIntelligence({
   const itemNames = new Map<string, string>();
   inventory.forEach((row) => itemNames.set(row.itemCode, row.itemName));
   const salesByKey = aggregateAgencyProductSales(salesRows, sales7Start);
+  const refreshedAgencyNumbers = new Set(agenciesToRefresh.map((agency) => agency.agencyNumber));
+  const deadInventoryPairs = [...inventoryByKey].flatMap(([inventoryKey, row]) => {
+    const agencyNumber = normalizeOhlqId(row.agencyNumber);
+    if (!agencyNumber || !refreshedAgencyNumbers.has(agencyNumber) ||
+        row.snapshotDate.getTime() !== inventoryReportDate.getTime() ||
+        !isDeadInventoryCandidate({
+          currentPlacement: true,
+          onHand: row.onHand,
+          minimum: row.minimum,
+          inventoryStatus: row.status,
+          retailSales30: salesByKey.get(inventoryKey)?.retailSales30 ?? 0,
+        })) return [];
+    return [{ agencyNumber, itemCode: row.itemCode }];
+  });
+  const deadInventoryEvidence = await retryDatabaseRead(() => loadAgencyDeadInventoryEvidence({
+    db, organizationId, inventoryReportDate, salesReportDate, pairs: deadInventoryPairs,
+  }));
   const observedItemCodes = new Set([
     ...inventory.map((row) => row.itemCode),
     ...salesRows.map((row) => row.brand),
@@ -400,8 +420,9 @@ export async function refreshAgencyIntelligence({
     const productResults: ProductResult[] = [];
 
     for (const itemCode of itemCodes) {
-      const inventoryRow = inventoryByKey.get(key(agency.agencyNumber, itemCode));
-      const sales = salesByKey.get(key(agency.agencyNumber, itemCode)) ?? {
+      const productKey = key(agency.agencyNumber, itemCode);
+      const inventoryRow = inventoryByKey.get(productKey);
+      const sales = salesByKey.get(productKey) ?? {
         lastSaleDate: null,
         retailSales7: 0,
         retailSales30: 0,
@@ -420,6 +441,8 @@ export async function refreshAgencyIntelligence({
         groupInventory: totals.inventory,
         groupSales30: totals.sales30,
       });
+      const availabilityEvidence = deadInventoryEvidence.get(productKey);
+      const lastSaleDate = availabilityEvidence?.lastObservedSaleDate ?? sales.lastSaleDate;
       const signals: AgencyProductSignals = {
         itemCode,
         itemName: itemNames.get(itemCode) ?? inventoryRow?.itemName ?? 'Name pending',
@@ -427,11 +450,12 @@ export async function refreshAgencyIntelligence({
         minimum: inventoryRow?.minimum ?? null,
         inventoryStatus: inventoryRow?.status ?? null,
         currentPlacement: Boolean(inventoryRow),
-        previousPlacement: previousPlacement.has(key(agency.agencyNumber, itemCode)),
+        previousPlacement: previousPlacement.has(productKey),
         retailSales7: sales.retailSales7,
         retailSales30: sales.retailSales30,
         historicalRetailSales: sales.retailSales30,
-        daysSinceLastSale: daysBetween(salesReportDate, sales.lastSaleDate),
+        daysSinceLastSale: daysBetween(salesReportDate, lastSaleDate),
+        stockAvailability: null,
         peerAgencyCount: peer.peerAgencyCount,
         peerCarryPercent: peer.peerCarryPercent,
         peerAverageSales30: peer.peerAverageSales30,
@@ -440,11 +464,14 @@ export async function refreshAgencyIntelligence({
         daysSinceLastVisit: daysBetween(inventoryReportDate, latestVisitByAgencyId.get(agency.id) ?? null),
         wholesaleInfluenceBand: wholesale.band,
       };
+      if (isDeadInventoryCandidate(signals)) {
+        signals.stockAvailability = assessAgencyStockAvailability(availabilityEvidence, salesReportDate);
+      }
       productResults.push({
         analysis: analyzeAgencyProduct(signals),
         signals,
         inventory: { coverageGroup: inventoryRow?.coverageGroup ?? null, snapshotDate: inventoryRow?.snapshotDate ?? null },
-        lastSaleDate: sales.lastSaleDate,
+        lastSaleDate,
       });
     }
 
@@ -462,10 +489,12 @@ export async function refreshAgencyIntelligence({
         previous,
       });
       const changed = Boolean(eventType && eventType !== 'DETECTED');
+      const { stockAvailability, ...signals } = product.signals;
       const snapshot = {
         agencyNumber: agency.agencyNumber,
         analysis: product.analysis,
-        signals: product.signals,
+        signals,
+        stockAvailability,
         wholesaleInfluence: wholesale,
       };
       const persisted = await db.agencyProductIntelligence.upsert({
@@ -555,7 +584,9 @@ export async function refreshAgencyIntelligence({
       });
       productsProcessed += 1;
 
-      if (!actionable) {
+      // An inconclusive inventory signal does not complete work a user already accepted.
+      const awaitingStockEvidence = stockAvailability && stockAvailability.status !== 'QUALIFIED';
+      if (!actionable && !awaitingStockEvidence) {
         await db.worklistItem.updateMany({
           where: {
             agencyProductIntelligenceId: persisted.id,

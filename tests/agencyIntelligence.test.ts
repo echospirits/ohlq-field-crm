@@ -4,6 +4,7 @@ import { OhlqReportDataSource, OhlqReportRunStatus, OpportunityStatus } from '@p
 import {
   analyzeAgencyProduct,
   analyzeWholesaleInfluence,
+  assessAgencyStockAvailability,
   calculatePeerComparison,
   calculateRetailFit,
   type AgencyProductSignals,
@@ -29,6 +30,7 @@ const base = (overrides: Partial<AgencyProductSignals> = {}): AgencyProductSigna
   retailSales30: 8,
   historicalRetailSales: 20,
   daysSinceLastSale: 2,
+  stockAvailability: null,
   peerAgencyCount: 9,
   peerCarryPercent: 70,
   peerAverageSales30: 7,
@@ -103,10 +105,70 @@ describe('Agency inventory and opportunity states', () => {
     assert.equal(result.opportunityState, 'RESTOCK');
   });
 
-  test('detects dead inventory with no recent sell-through', () => {
-    const result = analyzeAgencyProduct(base({ onHand: 8, retailSales7: 0, retailSales30: 0, daysSinceLastSale: 60, peerCarryPercent: 10 }));
-    assert.equal(result.inventoryState, 'DEAD_INVENTORY');
-    assert.equal(result.recommendedAction, 'INVESTIGATE');
+  test('requires 45 verified in-stock days without a sale before applying the dead inventory flag and fit penalty', () => {
+    const salesReportDate = new Date('2026-12-08');
+    const evidence = {
+      verifiedInStockDays: 44,
+      lastObservedSaleDate: null,
+      lastStockoutDate: null,
+      firstObservedStockAfterStockout: null,
+    };
+    const signals = base({ retailSales7: 0, retailSales30: 0, daysSinceLastSale: null, peerCarryPercent: 10 });
+    const evaluate = (verifiedInStockDays: number) => analyzeAgencyProduct({
+      ...signals,
+      stockAvailability: assessAgencyStockAvailability({ ...evidence, verifiedInStockDays }, salesReportDate),
+    });
+    const incomplete = evaluate(44);
+    assert.equal(incomplete.opportunityState, 'INSUFFICIENT_EVIDENCE');
+    assert.equal(incomplete.reasons[0], 'Limited stock history · 44 of 45 verified in-stock days');
+    const qualified = evaluate(45);
+    assert.equal(qualified.inventoryState, 'DEAD_INVENTORY');
+    assert.equal(qualified.recommendedAction, 'INVESTIGATE');
+    assert.equal(qualified.reasons[0], '45 verified in-stock days without a sale');
+    assert.equal(qualified.fitScore, incomplete.fitScore - 20);
+  });
+
+  test('monitors Engineer Series after the documented stockout on both production and TST coverage', () => {
+    for (const verifiedInStockDays of [7, 35]) {
+      const availability = assessAgencyStockAvailability({
+        verifiedInStockDays,
+        lastObservedSaleDate: new Date('2026-10-25'),
+        lastStockoutDate: new Date('2026-11-03'),
+        firstObservedStockAfterStockout: new Date('2026-11-04'),
+      }, new Date('2026-12-08'));
+      assert.equal(availability.status, 'RECENTLY_RESTOCKED');
+      const result = analyzeAgencyProduct(base({
+        itemCode: '2802B',
+        itemName: 'Engineer Series Barrel Proof Bourbon',
+        onHand: 6,
+        minimum: 2,
+        retailSales7: 0,
+        retailSales30: 0,
+        daysSinceLastSale: 44,
+        stockAvailability: availability,
+        d8Eligible: true,
+        daysSinceLastVisit: 120,
+      }));
+      assert.equal(result.inventoryState, 'INSUFFICIENT_DATA');
+      assert.equal(result.opportunityState, 'INSUFFICIENT_EVIDENCE');
+      assert.equal(result.recommendedAction, 'MONITOR');
+      assert.equal(result.tastingOpportunity, false);
+      assert.equal(result.reasons[0], ['Recently restocked', verifiedInStockDays + ' of 45 verified in-stock days'].join(' · '));
+    }
+  });
+
+  test('uses limited history when availability cannot be established', () => {
+    const salesReportDate = new Date('2026-12-08');
+    const noEvidence = assessAgencyStockAvailability(undefined, salesReportDate);
+    assert.equal(noEvidence.status, 'INSUFFICIENT_HISTORY');
+    assert.equal(noEvidence.verifiedInStockDays, 0);
+    const olderRestock = assessAgencyStockAvailability({
+      verifiedInStockDays: 20,
+      lastObservedSaleDate: null,
+      lastStockoutDate: new Date('2026-10-24'),
+      firstObservedStockAfterStockout: new Date('2026-10-25'),
+    }, salesReportDate);
+    assert.equal(olderRestock.status, 'INSUFFICIENT_HISTORY');
   });
 
   test('keeps productive inventory healthy', () => {

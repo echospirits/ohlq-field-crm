@@ -1,3 +1,14 @@
+import type { Prisma } from '@prisma/client';
+
+export const RECENTLY_RESTOCKED = 'RECENTLY_RESTOCKED';
+
+export const recentlyRestockedProductWhere = {
+  status: 'RESOLVED',
+  opportunityState: 'INSUFFICIENT_EVIDENCE',
+  recommendedAction: 'MONITOR',
+  signalSnapshot: { path: ['stockAvailability', 'status'], equals: RECENTLY_RESTOCKED },
+} satisfies Prisma.AgencyProductIntelligenceWhereInput;
+
 /** Keep the selected account and search when changing action filters or logging a visit. */
 export function agencyFocusHref(query: { agencyId?: string; state?: string; q?: string; page?: string | number }) {
   const params = new URLSearchParams();
