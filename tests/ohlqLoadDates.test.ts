@@ -12,9 +12,11 @@ test('explicit load batches retain exact dates and sort oldest first', () => {
 });
 
 async function runBackfill(argv: string[], failedDates: string[] = []) {
-  const calls: Array<{ reportDate: string; deferIntelligence: boolean }> = [];
+  type BackfillCall = { reportDate: string; deferIntelligence: boolean; deferRetailPlacementShadow: boolean };
+  const calls: BackfillCall[] = [];
   const outputs: string[] = [];
   const intelligenceDates: string[] = [];
+  const shadowDates: string[] = [];
   const process = { argv: ['node', 'backfill-script', ...argv], env: { GITHUB_OUTPUT: 'test-output' }, exitCode: 0 };
   let disconnect!: () => void;
   const finished = new Promise<void>((resolve) => { disconnect = resolve; });
@@ -22,32 +24,40 @@ async function runBackfill(argv: string[], failedDates: string[] = []) {
     'node:fs': { appendFileSync: (_path: string, body: string) => outputs.push(body) },
     '../lib/environmentFile': { loadLocalEnvironmentFile: () => undefined },
     '../lib/ohlqAnnualSalesWorkflow': {
-      runOhlqAnnualSalesWorkflow: async (input: { reportDate: string; deferIntelligence: boolean }) => {
-        calls.push({ reportDate: input.reportDate, deferIntelligence: input.deferIntelligence });
-        if (failedDates.includes(input.reportDate)) throw new Error('Download unavailable');
+      runOhlqAnnualSalesWorkflow: async ({ reportDate, deferIntelligence, deferRetailPlacementShadow }: BackfillCall) => {
+        calls.push({ reportDate, deferIntelligence, deferRetailPlacementShadow });
+        if (failedDates.includes(reportDate)) throw new Error('Download unavailable');
         return { reports: {}, ok: true, durationMs: 1 };
       },
     },
     '../lib/prisma': { prisma: { $disconnect: async () => { disconnect(); } } },
     '../lib/opportunityEngine': { runOpportunityIntelligenceAfterImport: async ({ reportDate }: { reportDate: Date }) => { intelligenceDates.push(reportDate.toISOString().slice(0, 10)); return { intelligence: { persisted: 1 } }; } },
     '../lib/agencyMarketIntelligenceService': { runAgencyMarketIntelligenceAfterImport: async () => ({}) },
+    '../lib/ohlqAnnualSalesReport': { getOhlqAgencyInventoryObservationDate: () => '2026-11-19' },
     '../lib/ohlqAnnualSalesRetention': { pruneOhlqAnnualSalesRows: async () => ({}) },
     '../lib/ohlqDataStatus': { toOhlqDateOnlyUtc: (value: string) => new Date(`${value}T00:00:00Z`) },
     '../lib/ohlqReportStorage': { getOhlqReportStorageDirectories: () => ({}) },
     '../lib/ohlqLoadDates': { resolveOhlqBackfillDates },
+    '../lib/retailPlacementShadowImport': {
+      runRetailPlacementShadowAfterImport: async ({ observationDate }: { observationDate: string }) => { shadowDates.push(observationDate); },
+    },
   };
   const source = ts.transpileModule(readFileSync('scripts/backfill-ohlq-annual-sales.ts', 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   runInNewContext(source, { exports: {}, process, console: { log: () => undefined, error: () => undefined }, require: (name: string) => { assert(name in dependencies, name); return dependencies[name]; } });
   await finished;
-  return { calls, outputs, intelligenceDates, exitCode: process.exitCode };
+  return { calls, outputs, intelligenceDates, shadowDates, exitCode: process.exitCode };
 }
 
 test('explicit batch CLI imports oldest first and emits only the latest successful report date', async () => {
   const result = await runBackfill(['--dates', '2026-11-18,2026-11-17', '--import-only']);
-  assert.deepEqual(result.calls, [{ reportDate: '2026-11-17', deferIntelligence: true }, { reportDate: '2026-11-18', deferIntelligence: true }]);
+  assert.deepEqual(result.calls, [
+    { reportDate: '2026-11-17', deferIntelligence: true, deferRetailPlacementShadow: true },
+    { reportDate: '2026-11-18', deferIntelligence: true, deferRetailPlacementShadow: false },
+  ]);
   assert.deepEqual(result.outputs, ['report_date=2026-11-18\n']);
+  assert.deepEqual(result.shadowDates, []);
   assert.equal(result.exitCode, 0);
 });
 
@@ -65,6 +75,7 @@ test('full backfills still stop on failure and intelligence-only evaluates the l
   assert.equal(failed.exitCode, 1);
   const intelligence = await runBackfill(['--dates', '2026-11-18,2026-11-17', '--intelligence-only']);
   assert.deepEqual(intelligence.intelligenceDates, ['2026-11-18']);
+  assert.deepEqual(intelligence.shadowDates, ['2026-11-19']);
   assert.equal(intelligence.calls.length, 0);
   assert.equal(intelligence.exitCode, 0);
 });

@@ -82,9 +82,11 @@ test('shared sales retry the download before imports and never replay an import/
         importOhlqAnnualSalesByWholesaleCsv: async () => { imports++; return { wholesaleOrderReconciliation: { ambiguousOrderIds: [] }, echoPurchaseState: { unmatchedPermitNumbers: [] } }; },
       },
       './ohlqAnnualSalesRetention': {}, './agencyMarketIntelligenceService': {}, './opportunityEngine': {}, './ohlqTenantInventoryWorkflow': {},
+      './retailPlacementShadowImport': { runRetailPlacementShadowAfterImport: async () => assert.fail('deferred imports must not run shadow processing') },
       './ohlqDataStatus': { OHLQ_DATA_SOURCE_CONFIGS: [{ source: 'RETAIL' }, { source: 'WHOLESALE' }], recordOhlqReportRunStarted: async () => {}, recordOhlqReportRunCompleted: async () => {}, recordOhlqReportRunErrored: async () => {}, toOhlqDateOnlyUtc: (value: string) => new Date(value) },
       './ohlqAnnualSalesReport': {
         getOhlqAnnualSalesReportDate: (iso: string) => ({ iso }),
+        getOhlqAgencyInventoryObservationDate: () => '2026-11-19',
         downloadOhlqSharedSalesReports: async () => {
           if (++downloads === 1) throw transient();
           const download = { csvBuffer: Buffer.from('csv'), reportDate: '2026-11-18' };

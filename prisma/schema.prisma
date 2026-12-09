@@ -493,6 +493,10 @@ model User {
 }
 
 model Organization {
+  retailPlacementShadowState RetailPlacementShadowState?
+  retailPlacementShadowDays RetailPlacementShadowDay[]
+  retailPlacementShadowForecasts RetailPlacementShadowForecast[]
+  retailPlacementShadowEpisodes RetailPlacementShadowEpisode[]
   supplyCatalog SupplyCatalogItem[]
   supplyOrders SupplyOrder[]
   supplyNeeds SupplyNeed[]
@@ -1496,6 +1500,9 @@ model RecipeSuggestion {
 }
 
 model Agency {
+  retailPlacementShadowObservations RetailPlacementShadowObservation[]
+  retailPlacementShadowForecasts RetailPlacementShadowForecast[]
+  retailPlacementShadowEpisodes RetailPlacementShadowEpisode[]
   id                       String                        @id @default(cuid())
   agencyId                 String                        @unique
   name                     String
@@ -3834,4 +3841,88 @@ model SupplyNotification {
   shipment SupplyShipment @relation(fields: [organizationId, shipmentId], references: [organizationId, id], onDelete: Cascade)
   @@unique([organizationId, fingerprint])
   @@index([organizationId, createdAt])
+}
+
+model RetailPlacementShadowState {
+  organizationId String @id
+  initializedThrough DateTime @db.Date
+  createdAt DateTime @default(now())
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model RetailPlacementShadowDay {
+  organizationId String
+  reportDate DateTime @db.Date
+  inventoryRevision String?
+  echoRevision String?
+  statewideRevision String?
+  inventoryItemCodes String[]
+  checkedAt DateTime @default(now())
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  observations RetailPlacementShadowObservation[]
+  @@id([organizationId, reportDate])
+}
+
+model RetailPlacementShadowObservation {
+  organizationId String
+  reportDate DateTime @db.Date
+  agencyId String
+  itemCode String
+  onHand Int?
+  netRetailBottles Int?
+  day RetailPlacementShadowDay @relation(fields: [organizationId, reportDate], references: [organizationId, reportDate], onDelete: Cascade)
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Restrict)
+  @@id([organizationId, reportDate, agencyId, itemCode])
+  @@index([organizationId, agencyId, itemCode, reportDate])
+}
+
+model RetailPlacementShadowForecast {
+  id String @id @default(cuid())
+  organizationId String
+  agencyId String
+  itemCode String
+  issuedOn DateTime @db.Date
+  madeAt DateTime @default(now())
+  dataCutoff DateTime @db.Date
+  modelVersion String
+  expectedBottles Float?
+  baselineBottles Float?
+  status String
+  evidence Json
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Restrict)
+  episodes RetailPlacementShadowEpisode[]
+  @@unique([organizationId, agencyId, itemCode, issuedOn, modelVersion], map: "RetailPlacementShadowForecast_issue_key")
+  @@unique([organizationId, agencyId, itemCode, id], map: "RetailPlacementShadowForecast_pair_key")
+}
+
+model RetailPlacementShadowEpisode {
+  id String @id @default(cuid())
+  organizationId String
+  agencyId String
+  itemCode String
+  detectedOn DateTime @db.Date
+  startedOn DateTime @db.Date
+  endedOn DateTime? @db.Date
+  priorHistory String
+  forecastId String?
+  status String
+  unscoredReason String?
+  eligibleDays Int
+  actualBottles Int
+  gradedOn DateTime? @db.Date
+  firstCountedOn DateTime? @db.Date
+  lastCountedOn DateTime? @db.Date
+  forecastError Float?
+  baselineError Float?
+  outcomeVersion Int
+  coverage Json
+  outcomeDigest String
+  outcomeHistory Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  agency Agency @relation(fields: [agencyId], references: [id], onDelete: Restrict)
+  forecast RetailPlacementShadowForecast? @relation(fields: [organizationId, agencyId, itemCode, forecastId], references: [organizationId, agencyId, itemCode, id], onDelete: Restrict)
+  @@index([organizationId, startedOn, id], map: "RetailPlacementShadowEpisode_review_idx")
 }

@@ -371,6 +371,8 @@ jobs:
         shell: bash
         env:
           REPORT_DATE: ${{ steps.sales_import.outputs.report_date }}
+          OHLQ_OBSERVATION_DATE: ${{ steps.import_inputs.outputs.observation_date }}
+          RETAIL_PLACEMENT_SHADOW_ENABLED: ${{ vars.RETAIL_PLACEMENT_SHADOW_ENABLED }}
         run: |
           test -n "$REPORT_DATE"
           npm run backfill:ohlq-annual-sales -- --date "$REPORT_DATE" --intelligence-only
