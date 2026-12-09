@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AgencyOpportunityInventoryCell } from '../app/components/AgencyOpportunityInventoryCell';
 import { getAgencyOpportunitySales90 } from '../lib/agencyFocusSales';
-import { agencyFocusHref, agencyFocusPageNumber } from '../lib/agencyFocusView';
+import { RECENTLY_RESTOCKED, agencyFocusHref, agencyFocusPageNumber, recentlyRestockedProductWhere } from '../lib/agencyFocusView';
 import { formatDateOnly } from '../lib/dateTime';
 import { ECHO_VENDOR_ID, getOhlqWindowStartDate } from '../lib/ohlqSalesData';
 
@@ -50,6 +50,26 @@ test('agency focus exposes comparison facts and the decisive reason while preser
   assert.match(source, /AgencyFocusSearch value=\{search\}/);
   assert.match(readFileSync('app/agency-focus/AgencyFocusSearch.tsx', 'utf8'), /LiveFilterForm/);
   assert.match(source, /No matching retail actions/);
+});
+
+test('recent restock monitoring is searchable on its own and never renders recommendation actions', () => {
+  const url = new URL(agencyFocusHref({ agencyId: 'agency-1', state: RECENTLY_RESTOCKED, q: '2802B', page: 2 }), 'https://example.com');
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    agencyId: 'agency-1', state: 'RECENTLY_RESTOCKED', q: '2802B', page: '2',
+  });
+  assert.deepEqual(recentlyRestockedProductWhere, {
+    status: 'RESOLVED',
+    opportunityState: 'INSUFFICIENT_EVIDENCE',
+    recommendedAction: 'MONITOR',
+    signalSnapshot: { path: ['stockAvailability', 'status'], equals: 'RECENTLY_RESTOCKED' },
+  });
+  const retail = readFileSync('app/agency-focus/page.tsx', 'utf8');
+  assert.match(retail, /isRestockedView \? recentlyRestockedProductWhere : \{/);
+  assert.match(retail, /isRestockedView \? null : <td data-label="Actions">/);
+  assert.match(retail, /No matching recently restocked products/);
+  const store = readFileSync('app/agencies/AgencyIntelligencePanel.tsx', 'utf8');
+  assert.match(store, /where: \{ agencyId, organizationId, \.\.\.recentlyRestockedProductWhere \}/);
+  assert.match(store, /monitoringRestock \? <td \/> : <td data-label="Actions">/);
 });
 
 test('opportunity inventory displays coverage restrictions alongside on-hand stock', () => {

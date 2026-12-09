@@ -24,13 +24,14 @@ The transparent rule-based model uses:
 - linked wholesale influence as a small supporting signal
 - penalties for dead inventory and at-risk inventory status
 
-Fit bands are High (65+), Medium (40–64), and Low (below 40). Rules and thresholds live in `lib/agencyIntelligenceConfig.ts`; every record stores `AGENCY_RULES_V1` and `AGENCY_RETAIL_FIT_V1`.
+Fit bands are High (65+), Medium (40–64), and Low (below 40). Rules and thresholds live in `lib/agencyIntelligenceConfig.ts`; each refreshed record stores the active rules and scoring versions.
 
 ## Inventory and action states
 
 - Stockout: zero on hand with at least two retail bottles sold in 30 days → Restock.
 - Understocked: below configured minimum or under 14 estimated days of supply → Restock.
-- Dead inventory: at least three on hand, no 30-day sales, and no sale for 45 days → Investigate.
+- Dead inventory: sufficient current stock (at least three and at or above the reported minimum) with at least 45 verified in-stock reporting days without a sale → Investigate. The refresh looks back up to 90 calendar days and counts positive stock only on dates with reconciled inventory and sales. The latest verified zero stock or observed positive retail or wholesale sale restarts the count. Missing or unreconciled dates add no time. Returns cannot cancel out observed positive sales when determining the restart date.
+- Recently restocked: a confirmed return to stock too recent for 45 reporting days to have elapsed → Monitor. Retail Intelligence and the store's Intelligence tab show the observed selling days. When history is thin and a recent restock cannot explain the shortfall, the engine records limited stock history.
 - Missing placement: no current placement and High fit → Seek placement.
 - At risk: previously placed High-fit item disappeared or inventory status indicates removal/inactivity → Investigate.
 - Healthy: inventory is present without an exception → Maintain/Winning according to fit.
