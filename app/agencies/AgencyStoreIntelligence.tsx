@@ -1,6 +1,13 @@
-import type { AgencyMarketProfile, AgencyProductMarketFit } from '@prisma/client';
+import type { AgencyMarketProfile } from '@prisma/client';
+import Link from 'next/link';
+import type { ReactNode } from 'react';
+import { agencyFocusHref } from '../../lib/agencyFocusView';
 import { formatDateOnly } from '../../lib/dateTime';
 import { contextSourceIsStale, readCategoryMix, type StoreContext } from '../../lib/agencyStoreContext';
+import type { RetailPlacementOhioEvidence } from '../../lib/retailPlacementOhio';
+import type { RetailPlacementRate, RetailPlacementTrial } from '../../lib/retailPlacementSales';
+import { DataFreshnessBadge } from '../components/DataFreshnessBadge';
+import { RetailPlacementOhioComparisons, RetailPlacementSellThrough } from '../components/RetailPlacementEvidence';
 import { AgencyStoreContextForm } from './AgencyStoreContextForm';
 
 const number = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 0 });
@@ -9,16 +16,52 @@ const percent = (value: number) => `${Math.round(value * 100)}%`;
 const label = (value: string) => value.toLowerCase().replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
 const confidence = (value: string) => value === 'INSUFFICIENT_DATA' ? 'Insufficient data' : `${label(value)} confidence`;
 
-function ProductFitRows({ fits }: { fits: AgencyProductMarketFit[] }) {
-  return <div className="table-scroll" role="region" aria-label="Product fit comparison" tabIndex={0}><table className="comparison-table product-fit-comparison-table"><thead><tr><th scope="col">Product</th><th scope="col">Fit</th><th scope="col" className="numeric">Price / 750ml</th><th scope="col" className="numeric">Peer buyers</th><th scope="col">Evidence</th></tr></thead><tbody>{fits.map((fit) => {
-    const reasons = Array.isArray(fit.reasons) ? fit.reasons.filter((reason): reason is string => typeof reason === 'string') : [];
-    return <tr key={fit.id}>
-      <th scope="row" data-label="Product"><strong>{fit.itemName}</strong><small>{fit.category ? label(fit.category) : 'Category unknown'}</small></th>
-      <td data-label="Fit"><strong>{fit.confidence === 'INSUFFICIENT_DATA' ? 'Collecting evidence' : `${fit.fitScore}/100`}</strong><small>{label(fit.recommendationType)} · {confidence(fit.confidence)}</small></td>
-      <td className="numeric" data-label="Price / 750ml">{money(fit.targetPrice750)}</td><td className="numeric" data-label="Peer buyers">{fit.peerBuyerCount}</td>
-      <td data-label="Evidence">{reasons[0] ? <p className="intelligence-key-reason">{reasons[0]}</p> : null}<small>Through {formatDateOnly(fit.asOfDate)}</small>{reasons.length > 1 ? <details className="compact-details"><summary>More evidence ({reasons.length - 1})</summary><ul>{reasons.slice(1).map((reason, index) => <li key={index}>{reason}</li>)}</ul></details> : null}</td>
-    </tr>;
-  })}</tbody></table></div>;
+export type AgencyPlacementProduct = {
+  itemCode: string;
+  itemName: string;
+  trial?: RetailPlacementTrial;
+  statewide?: RetailPlacementRate;
+  ohio?: RetailPlacementOhioEvidence;
+};
+
+const initialPlacementProducts = 5;
+
+function PlacementProductList({ rows }: { rows: readonly AgencyPlacementProduct[] }) {
+  return <ul className="store-placement-list" role="list">{rows.map((row) => <li key={row.itemCode}>
+    <div className="store-placement-product">
+      <strong>{row.itemName}</strong><small>Item {row.itemCode}</small>
+    </div>
+    <div className="store-placement-facts">
+      <div className="retail-placement-sell-through"><RetailPlacementSellThrough trial={row.trial} statewide={row.statewide} /></div>
+      <div className="retail-placement-ohio"><RetailPlacementOhioComparisons evidence={row.ohio} /></div>
+    </div>
+  </li>)}</ul>;
+}
+
+export function AgencyPlacementProducts({ agencyId, rows, inventoryAsOf, hasMore, supported = true }: {
+  agencyId: string;
+  rows: readonly AgencyPlacementProduct[];
+  inventoryAsOf?: Date | string | null;
+  hasMore: boolean;
+  supported?: boolean;
+}) {
+  return <section className="store-placement-products" aria-label="Products to investigate">
+    <div className="section-heading store-placement-heading">
+      <h3>Products to investigate</h3>
+      {supported ? <Link href={agencyFocusHref({ agencyId, state: 'PLACEMENT_OPPORTUNITY' })}>Open Placement</Link> : null}
+    </div>
+    {inventoryAsOf && supported ? <DataFreshnessBadge sourceDate={inventoryAsOf} datePrefix="Inventory through" /> : null}
+    {supported && rows.length ? <>
+      <PlacementProductList rows={rows.slice(0, initialPlacementProducts)} />
+      {rows.length > initialPlacementProducts ? <details className="store-fit-more">
+        <summary>More products ({rows.length - initialPlacementProducts})</summary>
+        <PlacementProductList rows={rows.slice(initialPlacementProducts)} />
+      </details> : null}
+      {hasMore ? <p className="muted">Find more products for this store in Placement.</p> : null}
+    </> : <p className="muted">{!supported ? 'Placement evidence is available for Ohio retail stores.' : inventoryAsOf
+      ? 'No eligible products to investigate for this store.'
+      : 'Placement evidence is unavailable until a retail inventory snapshot is available.'}</p>}
+  </section>;
 }
 
 function Evidence({ source }: { source: StoreContext['store']['source'] }) {
@@ -60,10 +103,10 @@ export function AgencyStoreIntelligence({ agencyId, context }: { agencyId: strin
     </section>;
 }
 
-export function AgencyRetailMarketIntelligence({ market, fits }: { market: AgencyMarketProfile | null; fits: AgencyProductMarketFit[] }) {
+export function AgencyRetailMarketIntelligence({ market, placement }: { market: AgencyMarketProfile | null; placement: ReactNode }) {
   const categories = readCategoryMix(market?.categoryMix);
   const stale = market ? Date.now() - market.asOfDate.getTime() > 7 * 86_400_000 : false;
-  return <section id="retail-market" className="retail-intelligence-section retail-market-grid" aria-label="Retail market and product fit">
+  return <section id="retail-market" className="retail-intelligence-section retail-market-grid" aria-label="Retail market and placement evidence">
       <div className="store-intelligence-body retail-market-evidence">
         {market ? <>
           <div className="section-heading"><h3>What sells here</h3><small>Through {formatDateOnly(market.asOfDate)}{stale ? ' · Data is over 7 days old' : ''}</small></div>
@@ -72,12 +115,6 @@ export function AgencyRetailMarketIntelligence({ market, fits }: { market: Agenc
           {categories.length ? <ul className="store-category-list" aria-label="Category retail mix">{categories.map(([name, volume]) => <li key={name}><span>{label(name)}</span><meter aria-label={`${label(name)} share`} min={0} max={market.nonTenantRetailEqBottles || 1} value={volume} /><span>{number(volume)} · {percent(volume / (market.nonTenantRetailEqBottles || 1))}</span></li>)}</ul> : <p className="muted">No category evidence in the observed window.</p>}
         </> : <><h3>What sells here</h3><p className="muted">Retail market data is not available yet. It is prepared after a completed sales import.</p></>}
       </div>
-      <div className="store-intelligence-body retail-product-fit">
-        <h3>Products to investigate</h3><p className="muted">Exploratory fit · not a success probability. Store context is excluded from scoring.</p>
-        {fits.length ? <>
-          <ProductFitRows fits={fits.slice(0, 5)} />
-          {fits.length > 5 ? <details className="store-fit-more"><summary>More products ({fits.length - 5})</summary><ProductFitRows fits={fits.slice(5)} /></details> : null}
-        </> : <p className="muted">No eligible store products have product-fit evidence yet. Delisted and distillery-only items are excluded.</p>}
-      </div>
+      <div className="store-intelligence-body retail-product-fit">{placement}</div>
     </section>;
 }

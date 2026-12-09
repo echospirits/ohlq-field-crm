@@ -3,8 +3,7 @@ import { getUserDisplayName } from '../../lib/auth';
 import { AGENCY_FOCUS_PAGE_SIZE, agencyFocusHref } from '../../lib/agencyFocusView';
 import { prisma } from '../../lib/prisma';
 import { loadRetailPlacementCandidates } from '../../lib/retailPlacementCandidates';
-import { loadRetailPlacementOhio, retailPlacementOhioKey } from '../../lib/retailPlacementOhio';
-import { loadRetailPlacementSales, retailPlacementPairKey } from '../../lib/retailPlacementSales';
+import { loadRetailPlacementEvidence } from '../../lib/retailPlacementEvidence';
 import { ContextualActions } from '../components/ContextualActions';
 import { DataFreshnessBadge } from '../components/DataFreshnessBadge';
 import { AgencyOpportunitySecondaryActions } from './AgencyOpportunitySecondaryActions';
@@ -39,9 +38,8 @@ export async function RetailPlacementSection({ organizationId, currentUserId, qu
   const evidenceInput = { organizationId, asOfDate: inventoryAsOf, pairs: selected };
   const agencyIds = [...new Set(selected.map((row) => row.agencyId))];
   const legacyIds = selected.flatMap((row) => row.legacyPlacementId ? [row.legacyPlacementId] : []);
-  const [sales, ohio, users, activeTasks] = await Promise.all([
-    loadRetailPlacementSales(evidenceInput),
-    loadRetailPlacementOhio(evidenceInput),
+  const [withEvidence, users, activeTasks] = await Promise.all([
+    loadRetailPlacementEvidence(evidenceInput),
     prisma.user.findMany({
       where: { organizationId, isActive: true, role: { notIn: ['TASTER', 'PLATFORM_ADMIN'] } },
       orderBy: [{ name: 'asc' }, { email: 'asc' }],
@@ -61,8 +59,7 @@ export async function RetailPlacementSection({ organizationId, currentUserId, qu
 
   const actionUsers = users.map((user) => ({ id: user.id, name: getUserDisplayName(user) }));
   const returnTo = agencyFocusHref({ ...query, page });
-  const rows = selected.map((item) => {
-    const key = retailPlacementPairKey(item.agencyId, item.itemCode);
+  const rows = withEvidence.map((item) => {
     const productLine = `Product: ${item.itemCode} - `;
     const task = activeTasks.find((entry) => (item.legacyPlacementId && entry.agencyProductIntelligenceId === item.legacyPlacementId)
       || (entry.agencyId === item.agencyId && entry.detail?.split('\n').some((line) => line.startsWith(productLine))));
@@ -71,9 +68,9 @@ export async function RetailPlacementSection({ organizationId, currentUserId, qu
       itemCode: item.itemCode,
       itemName: item.itemName,
       targeted: item.targeted,
-      trial: sales.byPair.get(key),
-      statewide: sales.byItem.get(item.itemCode),
-      ohio: ohio.get(retailPlacementOhioKey(item.agencyId, item.itemCode)),
+      trial: item.trial,
+      statewide: item.statewide,
+      ohio: item.ohio,
       actions: <>
         <ContextualActions
           context={{
