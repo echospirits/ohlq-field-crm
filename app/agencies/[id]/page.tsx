@@ -32,8 +32,9 @@ import { ContextualActions } from '../../components/ContextualActions';
 import { AccountMemoryPanel } from '../../account-memory/AccountMemoryPanel';
 import { getCommunicationTitle } from '../../../lib/accountMemory';
 import { readStoreContext } from '../../../lib/agencyStoreContext';
-import { getAgencyMarketFitsForDisplay } from '../../../lib/agencyMarketIntelligenceService';
+import { ECHO_ORGANIZATION_ID } from '../../../lib/echoAccess';
 import { AgencyRetailMarketIntelligence, AgencyStoreIntelligence, AgencyStoreSummary } from '../AgencyStoreIntelligence';
+import { StorePlacementSection } from '../StorePlacementSection';
 import { SalesAccountType, UserRole } from '@prisma/client';
 import { getAccountSalesStatusSummary, SALES_STATUS_LABELS } from '../../../lib/accountSalesStatus';
 import { AccountSalesStatusPanel } from '../../components/AccountSalesStatusPanel';
@@ -41,6 +42,7 @@ import { TargetAccountControl } from '../../components/TargetAccountControl';
 import { AgencyOperatingHoursEditor } from './AgencyOperatingHoursEditor';
 import { readOperatingHoursDetails } from '../../../lib/operatingHours';
 import { getAccountResearchPilotAvailability } from '../../../lib/accountResearchOpenAI';
+import '../../intelligence-browsing.css';
 
 const formatVisitDate = (date: Date | null | undefined) => formatEasternDate(date) || 'No visits yet';
 const tagStatusMessages: Record<string, string> = {
@@ -96,7 +98,7 @@ export default async function AgencyActivityPage({
     notFound();
   }
 
-  const [visits, tags, salesWindows, users, overlay, accountContacts, communicationActivities, marketProfile, marketFits, salesStatusSummary, salesStatusHistory, targetingHistory, workAndEvents] = await Promise.all([
+  const [visits, tags, salesWindows, users, overlay, accountContacts, communicationActivities, marketProfile, salesStatusSummary, salesStatusHistory, targetingHistory, workAndEvents] = await Promise.all([
     prisma.loggedVisit.findMany({
       where: {
         agencyId: id,
@@ -133,7 +135,6 @@ export default async function AgencyActivityPage({
       take: 50,
     }),
     hasAgencyIntelligence ? prisma.agencyMarketProfile.findUnique({ where: { organizationId_agencyId: { organizationId, agencyId: id } } }) : null,
-    hasAgencyIntelligence ? getAgencyMarketFitsForDisplay({ organizationId, agencyId: id }) : [],
     hasAccountSalesStatus ? getAccountSalesStatusSummary({ accountType: SalesAccountType.AGENCY, externalAccountId: id, organizationId }) : null,
     hasAccountSalesStatus ? prisma.accountSalesStatusHistory.findMany({ where: { organizationId, accountType: SalesAccountType.AGENCY, externalAccountId: id }, orderBy: { changedAt: 'desc' }, take: 50 }) : [],
     prisma.accountTargetingHistory.findMany({ where: { organizationId, accountType: SalesAccountType.AGENCY, externalAccountId: id }, orderBy: { changedAt: 'desc' }, take: 50 }),
@@ -194,7 +195,11 @@ export default async function AgencyActivityPage({
       {hasAgencyIntelligence ? <>
         <div className="retail-intelligence-content">
           <Suspense fallback={<p aria-busy="true" role="status">Loading retail intelligence…</p>}><AgencyIntelligencePanel agencyId={agency.id} agencyName={agency.name} agencyNumber={agency.agencyId} currentUserId={currentUser.id} organizationId={organizationId} users={actionUsers} /></Suspense>
-          <AgencyRetailMarketIntelligence market={marketProfile} fits={marketFits} />
+          <AgencyRetailMarketIntelligence market={marketProfile} placement={
+            <Suspense fallback={<div aria-busy="true"><h3>Products to investigate</h3><p role="status">Loading placement evidence…</p></div>}>
+              <StorePlacementSection organizationId={organizationId} agencyId={agency.id} supported={organizationId === ECHO_ORGANIZATION_ID && agency.state === 'OH'} />
+            </Suspense>
+          } />
           <AgencyStoreIntelligence agencyId={agency.id} context={storeContext} />
         </div>
       </> : null}

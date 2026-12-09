@@ -57,7 +57,6 @@ function accountPage(kind: 'agencies' | 'wholesale', options: {
     getAgencyRecentItemSales: query('sales', []),
     getWholesaleRecentPurchases: query('sales', {}),
     listWholesaleOrders: query('orders', { orders: [] }),
-    getAgencyMarketFitsForDisplay: query('marketFits', []),
     getAccountSalesStatusSummary: query('salesStatus', null),
     accountWorkAndEvents: query('workAndEvents', []),
     getWholesaleLicenseeIdValues: () => [],

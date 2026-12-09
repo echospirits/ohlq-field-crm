@@ -89,3 +89,5 @@ The Placement tab browses eligible Echo products missing from the latest reconci
 - **Ohio craft comparisons.** Show recent retail sales of individually verified Ohio-produced items of the same style within 30% of the current catalog price per 750 mL. Product sources and the observed report window accompany the comparisons. The reviewed catalog is limited to supported styles. A lack of observed sales applies to those verified comparisons.
 
 Existing account, Log Visit and Worklist actions carry the selected product and store. The existing operational Placement recommendation state and its history remain available in All actions. This view requires no new refresh job or schema migration.
+
+On a retail account, **Intelligence → Products to investigate** uses the same scoped candidates, rates, and Ohio craft evidence. The panel lists products missing from the store’s confirmed assortment and links to the store’s full Placement list. **What sells here** continues to display the observed market basket. The daily market-fit refresh supplies account and product pairs to both views.
