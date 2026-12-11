@@ -20,6 +20,7 @@ import {
 } from '../../../lib/instagramInsights';
 import { EmptyState, PageHeader, SectionHeading } from '../../components/PageChrome';
 import { InstagramSummary } from './InstagramSummary';
+import { SocialPlatformNav } from '../SocialPlatformNav';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -117,6 +118,7 @@ export default async function InstagramInsightsPage({
       meta={<span>@{account.handle}</span>}
       actions={data.state !== 'unconfigured' ? <a className="button secondary" href={refreshHref}>Refresh metrics</a> : undefined}
     />
+    <SocialPlatformNav active="instagram" />
     <nav className="instagram-account-picker" aria-label="Instagram accounts">
       {pilotAccounts.map(candidate => <Link
         key={candidate.handle}

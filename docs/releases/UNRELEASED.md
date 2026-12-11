@@ -1,5 +1,9 @@
 # Unreleased
 
+## Facebook Page analytics — December 11, 2026
+
+Echo administrators can switch between Instagram and Facebook in Social Media Analytics. Facebook shows 7-, 30-, and 90-day Page totals, current followers, and recent post insights. See the [0.15.28 release notes](0.15.28.md).
+
 ## Analytics dashboard redesign — December 11, 2026
 
 Analytics now links directly to Social Media Analytics for Echo administrators. KPI cards, trend charts, and breakdown panels bring a consistent layout to sales, account performance, activity, purchasing continuity, relationship reporting, and Production Forecasting. See the [0.15.27 release notes](0.15.27.md).
