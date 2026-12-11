@@ -85,10 +85,10 @@ describe('Agency inventory and opportunity states', () => {
   });
 
   for (const inventoryStatus of ['Delisted', 'Inactive', 'Discontinued']) {
-    test(`${inventoryStatus} inventory is investigated rather than replenished`, () => {
+    test(`${inventoryStatus} listings stay outside sales-risk and replenishment recommendations`, () => {
       const result = analyzeAgencyProduct(base({ inventoryStatus, onHand: 0, retailSales30: 0 }));
-      assert.equal(result.inventoryState, 'AT_RISK');
-      assert.equal(result.recommendedAction, 'INVESTIGATE');
+      assert.equal(result.inventoryState, 'INSUFFICIENT_DATA');
+      assert.equal(result.recommendedAction, 'MONITOR');
     });
   }
 
@@ -105,10 +105,10 @@ describe('Agency inventory and opportunity states', () => {
     assert.equal(result.opportunityState, 'RESTOCK');
   });
 
-  test('requires 45 verified in-stock days without a sale before applying the dead inventory flag and fit penalty', () => {
+  test('uses shared eligibility and exclusive 30-day and 60-day sales-risk thresholds', () => {
     const salesReportDate = new Date('2026-12-08');
     const evidence = {
-      verifiedInStockDays: 44,
+      verifiedInStockDays: 29,
       lastObservedSaleDate: null,
       lastStockoutDate: null,
       firstObservedStockAfterStockout: null,
@@ -118,43 +118,70 @@ describe('Agency inventory and opportunity states', () => {
       ...signals,
       stockAvailability: assessAgencyStockAvailability({ ...evidence, verifiedInStockDays }, salesReportDate),
     });
-    const incomplete = evaluate(44);
+    const incomplete = evaluate(29);
     assert.equal(incomplete.opportunityState, 'INSUFFICIENT_EVIDENCE');
-    assert.equal(incomplete.reasons[0], 'Limited stock history · 44 of 45 verified in-stock days');
-    const qualified = evaluate(45);
-    assert.equal(qualified.inventoryState, 'DEAD_INVENTORY');
-    assert.equal(qualified.recommendedAction, 'INVESTIGATE');
-    assert.equal(qualified.reasons[0], '45 verified in-stock days without a sale');
-    assert.equal(qualified.fitScore, incomplete.fitScore - 20);
+    assert.equal(incomplete.reasons[0], 'Limited stock history · 29 of 30 verified in-stock days');
+
+    for (const [days, state] of [[30, 'AT_RISK'], [45, 'AT_RISK'], [59, 'AT_RISK'], [60, 'DEAD_INVENTORY']] as const) {
+      const result = evaluate(days);
+      assert.equal(result.inventoryState, state);
+      assert.equal(result.opportunityState, state);
+      assert.equal(result.recommendedAction, 'INVESTIGATE');
+      assert.equal(result.reasons[0], days + ' verified in-stock days without a sale');
+      assert.equal(result.fitScore, incomplete.fitScore - 20);
+      assert.equal(result.tastingOpportunity, false);
+    }
   });
 
-  test('monitors Engineer Series after the documented stockout on both production and TST coverage', () => {
-    for (const verifiedInStockDays of [7, 35]) {
-      const availability = assessAgencyStockAvailability({
+  test('requires a stocked, active placement with sufficient on-hand stock and no positive recent sales', () => {
+    for (const verifiedInStockDays of [35, 60]) {
+      const stockAvailability = assessAgencyStockAvailability({
         verifiedInStockDays,
-        lastObservedSaleDate: new Date('2026-10-25'),
-        lastStockoutDate: new Date('2026-11-03'),
-        firstObservedStockAfterStockout: new Date('2026-11-04'),
+        lastObservedSaleDate: null,
+        lastStockoutDate: null,
+        firstObservedStockAfterStockout: null,
       }, new Date('2026-12-08'));
-      assert.equal(availability.status, 'RECENTLY_RESTOCKED');
-      const result = analyzeAgencyProduct(base({
-        itemCode: '2802B',
-        itemName: 'Engineer Series Barrel Proof Bourbon',
-        onHand: 6,
-        minimum: 2,
-        retailSales7: 0,
-        retailSales30: 0,
-        daysSinceLastSale: 44,
-        stockAvailability: availability,
-        d8Eligible: true,
-        daysSinceLastVisit: 120,
-      }));
-      assert.equal(result.inventoryState, 'INSUFFICIENT_DATA');
-      assert.equal(result.opportunityState, 'INSUFFICIENT_EVIDENCE');
-      assert.equal(result.recommendedAction, 'MONITOR');
-      assert.equal(result.tastingOpportunity, false);
-      assert.equal(result.reasons[0], ['Recently restocked', verifiedInStockDays + ' of 45 verified in-stock days'].join(' · '));
+      const signals = base({ retailSales7: 0, retailSales30: 0, stockAvailability });
+      assert.equal(analyzeAgencyProduct({ ...signals, currentPlacement: false }).inventoryState, 'INSUFFICIENT_DATA');
+      assert.equal(analyzeAgencyProduct({ ...signals, onHand: null }).inventoryState, 'INSUFFICIENT_DATA');
+      assert.equal(analyzeAgencyProduct({ ...signals, onHand: 0 }).inventoryState, 'STOCKOUT');
+      assert.equal(analyzeAgencyProduct({ ...signals, onHand: 2, minimum: 2 }).inventoryState, 'HEALTHY');
+      assert.equal(analyzeAgencyProduct({ ...signals, onHand: 5, minimum: 6 }).inventoryState, 'UNDERSTOCKED');
+      assert.equal(analyzeAgencyProduct({ ...signals, inventoryStatus: 'Pending removal' }).inventoryState, 'INSUFFICIENT_DATA');
+      assert.equal(analyzeAgencyProduct({ ...signals, retailSales30: 1 }).inventoryState, 'HEALTHY');
     }
+  });
+
+  test('a missing previously listed product with high fit stays outside sales risk', () => {
+    const result = analyzeAgencyProduct(base({ currentPlacement: false, onHand: null, minimum: null }));
+    assert.equal(result.fitBand, 'HIGH');
+    assert.equal(result.opportunityState, 'INSUFFICIENT_EVIDENCE');
+  });
+
+  test('moves Engineer Series from restock monitoring to At Risk only with verified exposure', () => {
+    const restock = {
+      lastObservedSaleDate: new Date('2026-10-25'),
+      lastStockoutDate: new Date('2026-11-03'),
+      firstObservedStockAfterStockout: new Date('2026-11-04'),
+    };
+    const salesReportDate = new Date('2026-12-08');
+    const evaluate = (verifiedInStockDays: number) => analyzeAgencyProduct(base({
+      itemCode: '2802B',
+      itemName: 'Engineer Series Barrel Proof Bourbon',
+      onHand: 6,
+      minimum: 2,
+      retailSales7: 0,
+      retailSales30: 0,
+      daysSinceLastSale: 44,
+      stockAvailability: assessAgencyStockAvailability({ ...restock, verifiedInStockDays }, salesReportDate),
+      d8Eligible: true,
+      daysSinceLastVisit: 120,
+    }));
+    assert.equal(evaluate(7).opportunityState, 'INSUFFICIENT_EVIDENCE');
+    assert.equal(evaluate(7).recommendedAction, 'MONITOR');
+    assert.equal(evaluate(7).reasons[0], 'Recently restocked · 7 of 30 verified in-stock days');
+    assert.equal(evaluate(35).opportunityState, 'AT_RISK');
+    assert.equal(evaluate(35).recommendedAction, 'INVESTIGATE');
   });
 
   test('uses limited history when availability cannot be established', () => {

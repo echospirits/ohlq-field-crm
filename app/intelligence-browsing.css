@@ -70,9 +70,19 @@
 .opportunities-page .wholesale-assessment > details { margin: 0; }
 .agency-focus-page .compact-details > summary,
 .opportunities-page .compact-details > summary { font-size: 12px; min-height: 44px; }
-.agency-focus-page .opportunity-filters,
 .opportunities-page .opportunity-filters { gap: 0 16px; border-bottom: 1px solid var(--line); padding: 0; }
-.agency-focus-page .opportunity-filters a,
+.retail-opportunity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px 16px;
+  border-block-end: 1px solid var(--line);
+  margin-block-end: 12px;
+}
+.retail-filter-group { min-inline-size: 0; border-inline-start: 1px solid var(--line); padding-inline-start: 16px; }
+.retail-filter-label { display: block; color: var(--muted); font-size: .75rem; font-weight: 650; line-height: 1.25; }
+.retail-filter-links { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.retail-opportunity-filters a,
 .opportunities-page .opportunity-filters a {
   border: 0;
   border-bottom: 2px solid transparent;
@@ -82,12 +92,39 @@
   color: var(--muted);
   font-weight: 500;
 }
-.agency-focus-page .opportunity-filters a[aria-current="page"],
+.retail-opportunity-filters a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  padding: 4px 0;
+  font-size: .8125rem;
+  text-decoration: none;
+}
+.retail-opportunity-filters > a { align-self: end; justify-self: start; font-weight: 650; }
+.retail-opportunity-filters a:hover { color: var(--text); text-decoration: underline; text-underline-offset: .22em; }
+.retail-opportunity-filters a[aria-current="page"],
 .opportunities-page .opportunity-filters a[aria-current="page"] {
   border-bottom-color: var(--action);
   background: transparent;
   color: var(--text);
   font-weight: 700;
+}
+@media (max-width: 900px) {
+  .retail-opportunity-filters {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .retail-filter-group { grid-column: span 2; padding-inline-start: 8px; }
+  .retail-filter-group[data-filter-group="inventory"] { grid-column: span 3; }
+  .retail-filter-group[data-filter-group="sales"] { border-inline-start: 0; padding-inline-start: 0; }
+  .retail-filter-links { column-gap: 4px; }
+}
+@media (max-width: 360px) {
+  .retail-opportunity-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .retail-filter-group:not([data-filter-group="inventory"]) { grid-column: auto; }
+  .retail-filter-group[data-filter-group="inventory"] { grid-column: 1 / -1; border-inline-start: 0; padding-inline-start: 0; }
 }
 .opportunities-page .intelligence-filters { margin: 0 0 8px; }
 .opportunities-page .intelligence-filters p { font-size: 12px; }

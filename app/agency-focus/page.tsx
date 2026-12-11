@@ -13,7 +13,15 @@ import { DataFreshnessBadge } from '../components/DataFreshnessBadge';
 import { requireFeatureForUser } from '../../lib/organizations';
 import { AgencyFocusSearch } from './AgencyFocusSearch';
 import { formatDateOnly } from '../../lib/dateTime';
-import { AGENCY_FOCUS_PAGE_SIZE, RECENTLY_RESTOCKED, agencyFocusHref, agencyFocusPageNumber, recentlyRestockedProductWhere } from '../../lib/agencyFocusView';
+import {
+  AGENCY_FOCUS_PAGE_SIZE,
+  RECENTLY_RESTOCKED,
+  agencyFocusHref,
+  agencyFocusPageNumber,
+  agencySalesRiskVersionWhere,
+  recentlyRestockedProductWhere,
+} from '../../lib/agencyFocusView';
+import { agencyIntelligenceConfig } from '../../lib/agencyIntelligenceConfig';
 import { getAgencyOpportunitySales90 } from '../../lib/agencyFocusSales';
 import { getRetailReplenishmentAlerts, isRetailReplenishmentState, RETAIL_REPLENISHMENT_DAYS, retailReplenishmentWhere } from '../../lib/retailReplenishmentAlerts';
 import { AgencyOpportunityInventoryCell } from '../components/AgencyOpportunityInventoryCell';
@@ -52,16 +60,40 @@ const actionableStates: AgencyProductOpportunityState[] = [
   AgencyProductOpportunityState.DEAD_INVENTORY,
 ];
 
-const filterStates: AgencyFocusState[] = [...actionableStates, RECENTLY_RESTOCKED];
+const filterGroups = [
+  {
+    id: 'inventory',
+    label: 'Inventory',
+    states: [RECENTLY_RESTOCKED, AgencyProductOpportunityState.STOCKOUT, AgencyProductOpportunityState.RESTOCK],
+  },
+  {
+    id: 'sales',
+    label: 'Lack of sales',
+    states: [AgencyProductOpportunityState.AT_RISK, AgencyProductOpportunityState.DEAD_INVENTORY],
+  },
+  {
+    id: 'opportunities',
+    label: 'Store opportunities',
+    states: [AgencyProductOpportunityState.PLACEMENT_OPPORTUNITY, AgencyProductOpportunityState.ACTIVATION_OPPORTUNITY],
+  },
+] as const;
 
 const stringList = (value: unknown) => Array.isArray(value) ? value.map(String) : [];
 
 type AgencyFocusQuery = { agencyId?: string; state?: string; q?: string; page?: string };
 
 function AgencyFocusFilters({ query, state }: { query: AgencyFocusQuery; state?: AgencyFocusState }) {
-  return <nav aria-label="Retail opportunity filters" className="opportunity-filters">
-    <Link aria-current={!state ? 'page' : undefined} className={!state ? 'active' : undefined} href={agencyFocusHref({ ...query, state: undefined, page: 1 })}>All actions</Link>
-    {filterStates.map((value) => <Link aria-current={state === value ? 'page' : undefined} className={state === value ? 'active' : undefined} href={agencyFocusHref({ ...query, state: value, page: 1 })} key={value}>{stateLabels[value]}</Link>)}
+  return <nav aria-label="Retail opportunity filters" className="retail-opportunity-filters">
+    <Link aria-current={!state ? 'page' : undefined} href={agencyFocusHref({ ...query, state: undefined, page: 1 })}>All actions</Link>
+    {filterGroups.map(({ id, label, states }) => {
+      const labelId = `retail-filter-${id}`;
+      return <div className="retail-filter-group" data-filter-group={id} role="group" aria-labelledby={labelId} key={id}>
+        <span className="retail-filter-label" id={labelId}>{label}</span>
+        <div className="retail-filter-links">
+          {states.map((value) => <Link aria-current={state === value ? 'page' : undefined} href={agencyFocusHref({ ...query, state: value, page: 1 })} key={value}>{stateLabels[value]}</Link>)}
+        </div>
+      </div>;
+    })}
   </nav>;
 }
 
@@ -104,7 +136,10 @@ export default async function AgencyFocusPage({
       ...(isRestockedView ? recentlyRestockedProductWhere : {
         status: { in: [OpportunityStatus.OPEN, OpportunityStatus.ACTIONED] },
         opportunityState: state ?? { in: actionableStates },
-        ...(replenishmentAlerts ? { AND: retailReplenishmentWhere(replenishmentAlerts.keys()) } : {}),
+        AND: [
+          agencySalesRiskVersionWhere,
+          ...(replenishmentAlerts ? [retailReplenishmentWhere(replenishmentAlerts.keys())] : []),
+        ],
       }),
       ...(query.agencyId ? { agencyId: query.agencyId } : {}),
       ...(search ? { OR: [
@@ -139,8 +174,15 @@ export default async function AgencyFocusPage({
   const targetedAgencyIds = new Set(targetedAgencies.map((item) => item.externalAccountId));
   const hasMore = opportunities.length > AGENCY_FOCUS_PAGE_SIZE;
   const hasFilters = Boolean(state || search || query.agencyId);
+  const { atRiskInStockDaysWithoutSale, deadInventoryInStockDaysWithoutSale } = agencyIntelligenceConfig.inventory;
+  const salesRiskDays = state === AgencyProductOpportunityState.AT_RISK
+    ? `${atRiskInStockDaysWithoutSale}–${deadInventoryInStockDaysWithoutSale - 1}`
+    : state === AgencyProductOpportunityState.DEAD_INVENTORY ? `${deadInventoryInStockDaysWithoutSale}+` : null;
+  const salesRiskThreshold = salesRiskDays ? `${salesRiskDays} verified in-stock days without a sale` : null;
   let emptyMessage = 'No active recommendations are available yet. Check data freshness or browse your retail accounts.';
-  if (isReplenishmentView && !search && !query.agencyId) {
+  if (salesRiskThreshold) {
+    emptyMessage = `This view requires ${salesRiskThreshold}.`;
+  } else if (isReplenishmentView && !search && !query.agencyId) {
     emptyMessage = `Alerts require ${RETAIL_REPLENISHMENT_DAYS} consecutive daily reports and a case in the supplying warehouse.`;
   } else if (hasFilters) {
     emptyMessage = 'Try another action type, clear your search, or show all retail accounts.';
@@ -168,7 +210,7 @@ export default async function AgencyFocusPage({
     <AgencyFocusFilters query={query} state={selectedState} />
     <div className="agency-focus-toolbar">
       <AgencyFocusSearch value={search} />
-      <p className="agency-focus-count">{page > 1 || hasMore ? `Page ${page} · ${resultCount}${hasMore ? ' · More on next page' : ''}` : `${resultCount} found`}{isRestockedView ? null : ' · Highest priority first'}</p>
+      <p className="agency-focus-count">{page > 1 || hasMore ? `Page ${page} · ${resultCount}${hasMore ? ' · More on next page' : ''}` : `${resultCount} found`}{isRestockedView ? null : ' · Highest priority first'}{salesRiskThreshold && visibleOpportunities.length > 0 ? ` · ${salesRiskThreshold}` : null}</p>
       {query.agencyId ? <span className="agency-focus-scope">Single retail view <Link href={agencyFocusHref({ state: selectedState, q: search })}>Show all retail accounts</Link></span> : null}
       {selectedState || search ? <Link href={agencyFocusHref({ agencyId: query.agencyId })}>Clear filters</Link> : null}
     </div>

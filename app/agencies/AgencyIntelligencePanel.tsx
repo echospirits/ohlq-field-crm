@@ -6,7 +6,7 @@ import {
 } from '@prisma/client';
 import Link from 'next/link';
 import { getAgencyOpportunitySales90 } from '../../lib/agencyFocusSales';
-import { RECENTLY_RESTOCKED, agencyFocusHref, recentlyRestockedProductWhere } from '../../lib/agencyFocusView';
+import { RECENTLY_RESTOCKED, agencyFocusHref, agencySalesRiskVersionWhere, recentlyRestockedProductWhere } from '../../lib/agencyFocusView';
 import { formatEasternDate } from '../../lib/dateTime';
 import { prisma } from '../../lib/prisma';
 import { AgencyOpportunityInventoryCell } from '../components/AgencyOpportunityInventoryCell';
@@ -54,7 +54,7 @@ export async function AgencyIntelligencePanel({ agencyId, agencyName, agencyNumb
   const [summary, activeProducts, restockedProducts] = await Promise.all([
     prisma.agencyIntelligenceSummary.findUnique({ where: { organizationId_agencyId: { organizationId, agencyId } } }),
     prisma.agencyProductIntelligence.findMany({
-      where: { agencyId, organizationId, opportunityState: { in: actionableStates }, status: { in: visibleStatuses } },
+      where: { agencyId, organizationId, opportunityState: { in: actionableStates }, status: { in: visibleStatuses }, ...agencySalesRiskVersionWhere },
       include: { worklistItems: { where: { organizationId, status: { in: ['OPEN', 'IN_PROGRESS'] } }, orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }], take: 1, select: { id: true } } },
       orderBy: [{ priorityScore: 'desc' }, { itemName: 'asc' }],
     }),

@@ -296,8 +296,6 @@ summary { cursor: pointer; min-height: 44px; padding-block: 10px; }
 .agency-focus-header { margin-bottom: 12px; gap: 8px; }
 .agency-focus-header h1 { font-size: clamp(23px, 3vw, 30px); margin: 3px 0; }
 .agency-focus-header p { font-size: 13px; margin: 4px 0; }
-.agency-focus-page .opportunity-filters { gap: 5px; margin-bottom: 10px; }
-.agency-focus-page .opportunity-filters a { min-height: 44px; display: inline-flex; align-items: center; padding: 6px 10px; font-size: 12px; }
 .agency-focus-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; font-size: 12px; }
 .agency-focus-search { flex: 1 1 280px; max-width: 440px; display: grid; gap: 3px; margin: 0; }
 .agency-focus-search label { font-size: 12px; font-weight: 600; }

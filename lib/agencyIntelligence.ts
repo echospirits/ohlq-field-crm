@@ -36,7 +36,7 @@ export type RecommendedAction =
   | 'NO_ACTION';
 
 export type AgencyStockAvailability = {
-  status: 'RECENTLY_RESTOCKED' | 'INSUFFICIENT_HISTORY' | 'QUALIFIED';
+  status: 'RECENTLY_RESTOCKED' | 'INSUFFICIENT_HISTORY' | 'AT_RISK' | 'DEAD_INVENTORY';
   verifiedInStockDays: number;
   requiredInStockDays: number;
   lastStockoutDate: string | null;
@@ -128,40 +128,46 @@ const clamp = (value: number, minimum = 0, maximum = 100) => Math.max(minimum, M
 const bandForScore = (score: number, highMinimum: number, mediumMinimum: number): IntelligenceBand =>
   score >= highMinimum ? 'HIGH' : score >= mediumMinimum ? 'MEDIUM' : 'LOW';
 
-const statusLooksAtRisk = (status: string | null) =>
+const statusIndicatesInactiveListing = (status: string | null) =>
   Boolean(status && /(inactive|discontinued|delist|pending removal|closeout)/i.test(status));
 
-export function isDeadInventoryCandidate(signals: Pick<
+export function isUnsoldInventoryCandidate(signals: Pick<
   AgencyProductSignals, 'currentPlacement' | 'onHand' | 'minimum' | 'inventoryStatus' | 'retailSales30'
 >) {
   const onHand = signals.onHand ?? 0;
   return signals.currentPlacement &&
-    onHand >= agencyIntelligenceConfig.inventory.deadInventoryMinimumOnHand &&
+    onHand >= agencyIntelligenceConfig.inventory.salesRiskMinimumOnHand &&
     (signals.minimum === null || onHand >= signals.minimum) &&
     signals.retailSales30 <= 0 &&
-    !statusLooksAtRisk(signals.inventoryStatus);
+    !statusIndicatesInactiveListing(signals.inventoryStatus);
 }
 
 export function assessAgencyStockAvailability(
   evidence: AgencyDeadInventoryEvidence | undefined,
   salesReportDate: Date,
 ): AgencyStockAvailability {
-  const requiredInStockDays = agencyIntelligenceConfig.inventory.deadInventoryInStockDaysWithoutSale;
+  const rules = agencyIntelligenceConfig.inventory;
   const verifiedInStockDays = evidence?.verifiedInStockDays ?? 0;
   const firstStocked = evidence?.firstObservedStockAfterStockout;
-  // After enough calendar days have elapsed, missing observations are a coverage
-  // limitation rather than evidence of a recent restock.
   const recentlyRestocked = firstStocked &&
-    salesReportDate.getTime() - firstStocked.getTime() < (requiredInStockDays - 1) * 86_400_000;
+    salesReportDate.getTime() - firstStocked.getTime() < (rules.recentlyRestockedCalendarDays - 1) * 86_400_000;
+  let status: AgencyStockAvailability['status'] = recentlyRestocked ? 'RECENTLY_RESTOCKED' : 'INSUFFICIENT_HISTORY';
+  if (verifiedInStockDays >= rules.deadInventoryInStockDaysWithoutSale) status = 'DEAD_INVENTORY';
+  else if (verifiedInStockDays >= rules.atRiskInStockDaysWithoutSale) status = 'AT_RISK';
   return {
-    status: verifiedInStockDays >= requiredInStockDays ? 'QUALIFIED'
-      : recentlyRestocked ? 'RECENTLY_RESTOCKED' : 'INSUFFICIENT_HISTORY',
+    status,
     verifiedInStockDays,
-    requiredInStockDays,
+    requiredInStockDays: status === 'DEAD_INVENTORY'
+      ? rules.deadInventoryInStockDaysWithoutSale
+      : rules.atRiskInStockDaysWithoutSale,
     lastStockoutDate: evidence?.lastStockoutDate?.toISOString().slice(0, 10) ?? null,
     firstObservedStockAfterStockout: firstStocked?.toISOString().slice(0, 10) ?? null,
   };
 }
+
+const isSalesRiskState = (
+  state: AgencyStockAvailability['status'] | InventoryState | undefined,
+): state is 'AT_RISK' | 'DEAD_INVENTORY' => state === 'AT_RISK' || state === 'DEAD_INVENTORY';
 
 export function calculateRetailFit(signals: AgencyProductSignals) {
   const rules = agencyIntelligenceConfig.fit;
@@ -212,11 +218,11 @@ export function calculateRetailFit(signals: AgencyProductSignals) {
   if (signals.wholesaleInfluenceBand === 'HIGH') score += 5;
   else if (signals.wholesaleInfluenceBand === 'MEDIUM') score += 3;
 
-  if (isDeadInventoryCandidate(signals) && signals.stockAvailability?.status === 'QUALIFIED') {
+  if (isUnsoldInventoryCandidate(signals) && isSalesRiskState(signals.stockAvailability?.status)) {
     score -= 20;
     reasons.push('Existing inventory has not shown recent sell-through');
   }
-  if (statusLooksAtRisk(signals.inventoryStatus)) {
+  if (statusIndicatesInactiveListing(signals.inventoryStatus)) {
     score -= 15;
     reasons.push(`Inventory status is ${signals.inventoryStatus}`);
   }
@@ -235,11 +241,10 @@ export function detectInventoryState(signals: AgencyProductSignals, fitBand: Int
   const monthlyVelocity = signals.retailSales30;
   const daysOfSupply = monthlyVelocity > 0 && onHand > 0 ? (onHand / monthlyVelocity) * 30 : null;
 
-  if (statusLooksAtRisk(signals.inventoryStatus) && (signals.currentPlacement || signals.previousPlacement)) return 'AT_RISK';
+  if (statusIndicatesInactiveListing(signals.inventoryStatus)) return 'INSUFFICIENT_DATA';
   if (signals.currentPlacement && signals.onHand === null) return 'INSUFFICIENT_DATA';
   if (!signals.currentPlacement) {
-    if (fitBand === 'HIGH') return signals.previousPlacement ? 'AT_RISK' : 'MISSING_PLACEMENT';
-    return 'INSUFFICIENT_DATA';
+    return fitBand === 'HIGH' && !signals.previousPlacement ? 'MISSING_PLACEMENT' : 'INSUFFICIENT_DATA';
   }
   // A reported zero is a stockout even without recent sales or a replenishment
   // minimum. Demand affects priority, not whether the inventory issue exists.
@@ -249,8 +254,9 @@ export function detectInventoryState(signals: AgencyProductSignals, fitBand: Int
     ((signals.minimum !== null && onHand < signals.minimum) ||
       (daysOfSupply !== null && daysOfSupply < rules.understockedDaysOfSupply))
   ) return 'UNDERSTOCKED';
-  if (isDeadInventoryCandidate(signals)) {
-    return signals.stockAvailability?.status === 'QUALIFIED' ? 'DEAD_INVENTORY' : 'INSUFFICIENT_DATA';
+  if (isUnsoldInventoryCandidate(signals)) {
+    const status = signals.stockAvailability?.status;
+    return isSalesRiskState(status) ? status : 'INSUFFICIENT_DATA';
   }
   return 'HEALTHY';
 }
@@ -265,7 +271,8 @@ const isTastingOpportunity = (signals: AgencyProductSignals, fitScore: number, i
     (signals.daysSinceLastVisit === null || signals.daysSinceLastVisit >= rules.noRecentVisitDays) &&
     inventoryState !== 'STOCKOUT' &&
     inventoryState !== 'UNDERSTOCKED' &&
-    inventoryState !== 'INSUFFICIENT_DATA'
+    inventoryState !== 'INSUFFICIENT_DATA' &&
+    !isSalesRiskState(inventoryState)
   );
 };
 
@@ -281,9 +288,8 @@ const opportunityForState = ({
   if (inventoryState === 'STOCKOUT') return { action: 'RESTOCK', state: 'STOCKOUT' };
   if (inventoryState === 'UNDERSTOCKED') return { action: 'RESTOCK', state: 'RESTOCK' };
   if (inventoryState === 'MISSING_PLACEMENT') return { action: 'PURSUE_PLACEMENT', state: 'PLACEMENT_OPPORTUNITY' };
+  if (isSalesRiskState(inventoryState)) return { action: 'INVESTIGATE', state: inventoryState };
   if (tastingOpportunity) return { action: 'SCHEDULE_TASTING', state: 'ACTIVATION_OPPORTUNITY' };
-  if (inventoryState === 'DEAD_INVENTORY') return { action: 'INVESTIGATE', state: 'DEAD_INVENTORY' };
-  if (inventoryState === 'AT_RISK') return { action: 'INVESTIGATE', state: 'AT_RISK' };
   if (inventoryState === 'INSUFFICIENT_DATA') return { action: 'MONITOR', state: 'INSUFFICIENT_EVIDENCE' };
   if (fitBand === 'HIGH') return { action: 'MAINTAIN', state: 'WINNING' };
   if (fitBand === 'LOW') return { action: 'REDUCE_PRIORITY', state: 'LOW_PRIORITY' };
@@ -300,7 +306,7 @@ export function analyzeAgencyProduct(signals: AgencyProductSignals): AgencyProdu
     RESTOCK: 24,
     PLACEMENT_OPPORTUNITY: 22,
     ACTIVATION_OPPORTUNITY: 18,
-    AT_RISK: 16,
+    AT_RISK: 14,
     DEAD_INVENTORY: 14,
     WINNING: 2,
     MAINTAIN: 0,
@@ -324,7 +330,7 @@ export function analyzeAgencyProduct(signals: AgencyProductSignals): AgencyProdu
   }
   if (inventoryState === 'MISSING_PLACEMENT') stateReasons.push('High fit with no current placement');
   const availability = signals.stockAvailability;
-  if (availability && inventoryState === 'DEAD_INVENTORY') {
+  if (availability && isSalesRiskState(inventoryState)) {
     stateReasons.push(`${availability.verifiedInStockDays} verified in-stock days without a sale`);
   }
   if (availability && inventoryState === 'INSUFFICIENT_DATA') {
