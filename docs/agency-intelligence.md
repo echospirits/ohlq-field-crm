@@ -28,8 +28,8 @@ Fit bands are High (65+), Medium (40–64), and Low (below 40). Rules and thresh
 
 ## Inventory and action states
 
-- Stockout: zero on hand with at least two retail bottles sold in 30 days → Restock.
-- Understocked: below configured minimum or under 14 estimated days of supply → Restock.
+- Out of stock: zero on hand for 10 consecutive daily inventory reports and at least one current case in the store’s supplying warehouse → Restock.
+- Restock: inventory below the reported minimum for 10 consecutive daily inventory reports, with bottles still on hand on the latest report and at least one current case in the store’s supplying warehouse.
 - Dead inventory: sufficient current stock (at least three and at or above the reported minimum) with at least 45 verified in-stock reporting days without a sale → Investigate. The refresh looks back up to 90 calendar days and counts positive stock only on dates with reconciled inventory and sales. The latest verified zero stock or observed positive retail or wholesale sale restarts the count. Missing or unreconciled dates add no time. Returns cannot cancel out observed positive sales when determining the restart date.
 - Recently restocked: a confirmed return to stock too recent for 45 reporting days to have elapsed → Monitor. Retail Intelligence and the store's Intelligence tab show the observed selling days. When history is thin and a recent restock cannot explain the shortfall, the engine records limited stock history.
 - Missing placement: no current placement and High fit → Seek placement.
@@ -57,7 +57,7 @@ Meaningful events include first detection, stockout, restock, below-minimum, dea
 
 ## Performance
 
-Page requests read persisted summaries and product rows only. Daily computation loads each source in bounded batch queries, builds maps for joins, aggregates deterministic peer groups in memory, and avoids per-page calculations. Indexes cover Agency/item, date, inventory state, opportunity state, tasting flag, status, priority, and scoring versions.
+Retail Intelligence checks replenishment eligibility against persisted stock snapshots and accepted same-day warehouse observations. The 10-day window ends at the latest completed store report from today or yesterday. Missing or incomplete days break the streak. A recognized agency warehouse assignment takes precedence over the Ohio store-number mapping. Daily computation loads each source in bounded batch queries, builds maps for joins, aggregates deterministic peer groups in memory, and avoids per-page calculations. Indexes cover Agency/item, date, inventory state, opportunity state, tasting flag, status, priority, and scoring versions.
 
 ## Manual QA checklist
 

@@ -1,16 +1,23 @@
 import { AgencyProductOpportunityState, OpportunityStatus } from '@prisma/client';
 import Link from 'next/link';
 import { prisma } from '../../lib/prisma';
+import { getRetailReplenishmentAlerts, RETAIL_REPLENISHMENT_DAYS } from '../../lib/retailReplenishmentAlerts';
 
 const tiles = [
-  ['Retail stockouts', AgencyProductOpportunityState.STOCKOUT, 'High-demand products at zero inventory'],
+  ['Out of stock', AgencyProductOpportunityState.STOCKOUT, `${RETAIL_REPLENISHMENT_DAYS}+ days out of stock with warehouse cases available`],
   ['Tasting opportunities', AgencyProductOpportunityState.ACTIVATION_OPPORTUNITY, 'D8 stores with inventory and activation potential'],
   ['Dead inventory', AgencyProductOpportunityState.DEAD_INVENTORY, '45 verified in-stock days without a sale'],
 ] as const;
 
 export async function DashboardAgencyIntelligence({ organizationId }: { organizationId: string }) {
   const [counts, agenciesNeedingAttention] = await Promise.all([
-    Promise.all(tiles.map(([, state]) => prisma.agencyProductIntelligence.count({ where: { organizationId, status: OpportunityStatus.OPEN, opportunityState: state } }))),
+    Promise.all(tiles.map(async ([, state]) => {
+      if (state === AgencyProductOpportunityState.STOCKOUT) {
+        const alerts = await getRetailReplenishmentAlerts(organizationId);
+        return prisma.agencyProductIntelligence.count({ where: { organizationId, opportunityState: state, id: { in: [...alerts.keys()] } } });
+      }
+      return prisma.agencyProductIntelligence.count({ where: { organizationId, status: OpportunityStatus.OPEN, opportunityState: state } });
+    })),
     prisma.agencyIntelligenceSummary.count({ where: { organizationId, OR: [
       { openProductOpportunityCount: { gt: 0 } },
       { openWholesaleOpportunityCount: { gt: 0 } },

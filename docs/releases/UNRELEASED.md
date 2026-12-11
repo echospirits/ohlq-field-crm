@@ -1,5 +1,9 @@
 # Unreleased
 
+## Retail replenishment alerts — December 11, 2026
+
+Restock and Out of stock show products with a verified 10-day inventory exception and at least one case in the supplying warehouse. See the [0.15.26 release notes](0.15.26.md).
+
 ## Instagram Insights — December 10, 2026
 
 Echo administrators can view 7-, 30-, and 90-day account summaries, follower changes, and recent post metrics for the three Echo Instagram accounts. See the [0.15.25 release notes](0.15.25.md).
