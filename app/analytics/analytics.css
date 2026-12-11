@@ -2,10 +2,13 @@
 .analytics-page .card { margin: 0; min-width: 0; }
 .analytics-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
 .analytics-tabs a { display: flex; align-items: center; min-height: 44px; padding: 8px 12px; border-bottom: 2px solid transparent; font-size: .875rem; font-weight: 600; text-decoration: none; }
+.analytics-tabs a:hover { background: var(--panel-2); }
 .analytics-tabs a[aria-current="page"] { border-bottom-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+html[data-theme="dark"] .analytics-workspace .analytics-tabs a[aria-current="page"] { background: var(--accent-soft); color: var(--text); border-color: var(--accent-2); }
 .analytics-scope { display: flex; align-items: start; flex-wrap: wrap; gap: 4px 16px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .analytics-filters { flex: 1 1 380px; min-width: 0; }
 .analytics-product-picker { flex: 1 1 260px; min-width: 0; }
+.analytics-scope > .compact-details { margin: 0; }
 .analytics-scope > a { min-height: 44px; display: inline-flex; align-items: center; font-size: .8125rem; }
 .analytics-page summary { cursor: pointer; padding-block: 10px; min-height: 44px; font-size: .8125rem; overflow-wrap: anywhere; }
 .analytics-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 8px 0; }
@@ -36,26 +39,17 @@
 .analytics-table a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 .analytics-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-top: 8px; font-size: .8125rem; }
 .analytics-pagination a { display: inline-flex; align-items: center; padding: 8px; min-height: 44px; }
-.analytics-trend { display: grid; gap: 8px; }
-.analytics-trend-row { display: grid; grid-template-columns: 100px 1fr 90px; align-items: center; gap: 12px; font-size: .8125rem; }
-.analytics-trend-row strong { text-align: right; font-variant-numeric: tabular-nums; }
-.analytics-track { height: 8px; background: var(--panel-2); border-radius: 2px; overflow: hidden; }
-.analytics-track > span { display: block; height: 100%; background: var(--accent); }
-.analytics-track > span.negative { background: var(--theme-warning-fill, var(--danger)); }
-.analytics-track > span.missing { width: 100%; background: var(--panel-2); border: 1px dashed var(--line-strong); }
 .analytics-definitions p, .analytics-continuity > p { font-size: .8125rem; }
 .analytics-continuity { min-width: 0; padding-top: 8px; }
 .relationship-report { margin-top: 20px; min-width: 0; }
-.relationship-report .analytics-kpis { margin-block: 12px; }
 .relationship-report .table-scroll table { width: 100%; border-collapse: collapse; }
 .relationship-report .table-scroll th, .relationship-report .table-scroll td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
 .relationship-report .table-scroll th:first-child { text-align: left; }
-.relationship-territories { display: grid; gap: 0; margin: 0; }
-.relationship-territories > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.relationship-territories dd { margin: 0; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
   .analytics-tabs a { flex: 1; justify-content: center; padding: 8px; font-size: .8125rem; }
-  .analytics-scope { display: block; }
+  .analytics-scope { gap: 0 10px; padding-bottom: 4px; }
+  .analytics-filters { flex-basis: 100%; }
+  .analytics-product-picker { flex-basis: 175px; }
   .analytics-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; }
   .analytics-table table, .analytics-table tbody { display: block; }
   .analytics-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -65,7 +59,6 @@
   .analytics-table td::before { content: attr(data-label); display: block; font-size: .75rem; color: var(--muted); margin-bottom: 3px; }
   .analytics-table td:first-child { grid-column: 1 / -1; font-size: 1rem; }
   .analytics-table td:first-child::before { display: none; }
-  .analytics-trend-row { grid-template-columns: 85px 1fr 77px; gap: 6px; }
   .analytics-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .analytics-filter-grid label { font-size: .75rem; }
 }

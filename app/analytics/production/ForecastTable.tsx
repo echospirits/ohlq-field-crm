@@ -7,6 +7,7 @@ import type { ForecastSummary } from '../../../lib/productionForecasting/service
 import { cases, trend } from '../../../lib/productionForecasting/presentation';
 import type { ForecastHorizon } from '../../../lib/productionForecasting/model';
 import { ForecastHorizonSelector } from './ForecastHorizonSelector';
+import { DashboardBreakdown, DashboardMetrics } from '../AnalyticsDashboard';
 import { CurrentDemandSummary, WarehouseBalanceSummary, WarehouseInventorySummary, WarehousePairHeader, type DemandRow, type WarehouseBalanceRow } from './OperationalSignals';
 
 export function ConfidenceBadge({ value }: { value: string }) {
@@ -28,12 +29,20 @@ export function ForecastTable({ rows, currentDemand = {}, warehouseBalances = {}
   const selected = rows.filter(r => `${r.product.name} ${r.product.code}`.toLowerCase().includes(query.toLowerCase().trim()) && (market === 'all' || r.product.market === market) && (confidence === 'all' || r.confidence === confidence));
   selected.sort((a, b) => sort === 'name' ? a.product.name.localeCompare(b.product.name) : sort === 'change' ? Math.abs(b.change ?? 0) - Math.abs(a.change ?? 0) : (b.target ?? -1) - (a.target ?? -1));
   const known = selected.filter(r => r.point !== null);
+  const forecastCases = known.length ? known.reduce((sum, row) => sum + (row.point ?? 0), 0) : null;
+  const planningCases = known.length && known.every(row => row.target !== null)
+    ? known.reduce((sum, row) => sum + (row.target ?? 0), 0)
+    : null;
+  const topProducts = known.slice().sort((left, right) => (right.point ?? 0) - (left.point ?? 0)).slice(0, 5);
+  const confidenceMix = ['High', 'Medium', 'Low'].map(level => ({
+    label: `${level} confidence`, value: known.filter(row => row.confidence === level).length,
+  }));
   const params = new URLSearchParams({ q: query, market, confidence, sort, horizon: String(horizon) });
   if (organizationId) params.set('organization', organizationId);
   const href = (row: ForecastSummary) => `/analytics/production/${encodeURIComponent(row.product.id)}?${params}`;
   const reset = () => { setQuery(''); setMarket('all'); setConfidence('all'); setSort('need'); };
 
-  return <section className="pf-results" aria-label="Product forecasts">
+  return <section className="pf-results analytics-workspace" aria-label="Product forecasts">
     <div className="pf-results-heading"><h2>Products</h2><ForecastHorizonSelector horizon={horizon} query={params.toString()} /></div>
     <div className="pf-filter-toolbar data-toolbar" role="search" aria-label="Find production forecasts">
       <label className="pf-product-search">Find product<input type="search" placeholder="Name or code" value={query} onChange={e => setQuery(e.target.value)} /></label>
@@ -45,7 +54,21 @@ export function ForecastTable({ rows, currentDemand = {}, warehouseBalances = {}
       </div></details>
     </div>
     {market !== 'all' || confidence !== 'all' ? <div className="pf-active-filters" aria-label="Active forecast filters">{market !== 'all' ? <span>Market: {market}</span> : null}{confidence !== 'all' ? <span>Confidence: {confidence}</span> : null}<button type="button" className="link-button" onClick={reset}>Clear filters</button></div> : null}
-    <p className="pf-result-count muted" role="status">{selected.length === rows.length ? `${selected.length} products` : `${selected.length} of ${rows.length} products`} · {known.length ? `${cases(known.reduce((n, r) => n + r.point!, 0))} forecast cases · ${cases(known.reduce((n, r) => n + r.target!, 0))} planning target cases` : 'No forecast available for this horizon yet'}{known.length !== selected.length ? ` · ${selected.length - known.length} unavailable` : ''}</p>
+    <p className="pf-result-count muted" role="status">
+      {selected.length === rows.length ? `${selected.length} products` : `${selected.length} of ${rows.length} products`}
+      <span className="sr-only">{known.length ? ` · ${cases(forecastCases)} forecast cases · ${cases(planningCases)} planning target cases` : ' · No forecast available for this horizon yet'}</span>
+    </p>
+    {selected.length ? <DashboardMetrics label={`${horizon}-day forecast summary`} metrics={[
+      { label: 'Forecast cases', value: cases(forecastCases), note: `Next ${horizon} days` },
+      { label: 'Planning target cases', value: cases(planningCases), note: 'Includes uncertainty margin' },
+      { label: 'Products with a forecast', value: known.length },
+      { label: 'Forecasts unavailable', value: selected.length - known.length },
+    ]} /> : null}
+    {known.length ? <div className="dashboard-panels">
+      <DashboardBreakdown title="Top products by forecast cases" totalLabel="cases" share={false}
+        items={topProducts.map(row => ({ key: row.product.id, label: row.product.name, value: row.point, note: row.product.code }))} />
+      <DashboardBreakdown title="Forecast confidence" totalLabel="products" items={confidenceMix} />
+    </div> : null}
     {selected.length ? <div className="pf-comparison table-scroll" role="region" aria-label="Product production forecasts" tabIndex={0}>
       <table className="comparison-table"><caption className="sr-only">All quantities in cases. Forecast and planning target are separate from immediate agency demand.</caption><thead><tr>
         <th scope="col">Product</th><th scope="col" className="numeric">{horizon}-day forecast / range</th><th scope="col" className="numeric pf-warehouse-column">Immediate demand estimate<WarehousePairHeader /></th><th scope="col" className="numeric pf-warehouse-column">Warehouse inventory<WarehousePairHeader /></th><th scope="col" className="numeric pf-warehouse-column">Warehouse balance<WarehousePairHeader /></th><th scope="col" className="numeric">Planning target</th><th scope="col" className="numeric">Prior-year period</th><th scope="col" className="numeric">90-day YoY / recent trend</th><th scope="col" className="numeric">DC guidance</th><th scope="col">Confidence / change</th>

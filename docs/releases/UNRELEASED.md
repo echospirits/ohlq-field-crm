@@ -1,5 +1,9 @@
 # Unreleased
 
+## Analytics dashboard redesign — December 11, 2026
+
+Analytics now links directly to Social Media Analytics for Echo administrators. KPI cards, trend charts, and breakdown panels bring a consistent layout to sales, account performance, activity, purchasing continuity, relationship reporting, and Production Forecasting. See the [0.15.27 release notes](0.15.27.md).
+
 ## Retail replenishment alerts — December 11, 2026
 
 Restock and Out of stock show products with a verified 10-day inventory exception and at least one case in the supplying warehouse. See the [0.15.26 release notes](0.15.26.md).
