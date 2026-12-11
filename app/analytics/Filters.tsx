@@ -3,13 +3,19 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { LiveFilterForm } from '../components/LiveFilterForm';
+import { formatDateOnly } from '../../lib/dateTime';
 import { analyticsHref, type Filters, type Product } from '../../lib/analytics/model';
+
+const shortDate = { month: 'short', day: 'numeric' } as const;
+const endDate = { ...shortDate, year: 'numeric' } as const;
 
 export function AnalyticsFilters({ filters: f, products, markets }: { filters: Filters; products: Product[]; markets: string[] }) {
   const [productSearch, setProductSearch] = useState('');
   const currentProduct = products.find(p => p.key === f.product);
+  const rangeStart = formatDateOnly(f.start, f.start.slice(0, 4) === f.end.slice(0, 4) ? shortDate : endDate);
+  const rangeEnd = formatDateOnly(f.end, endDate);
   return <div className="analytics-scope"><details className="analytics-filters compact-details">
-    <summary>{f.start} – {f.end} · {f.market === 'all' ? 'All markets' : f.market} · {f.channel === 'all' ? 'All channels' : f.channel} · {f.comparison === 'none' ? 'No comparison' : f.comparison === 'year' ? 'Prior-year comparison' : 'Previous-period comparison'}</summary>
+    <summary>{rangeStart} – {rangeEnd} · {f.market === 'all' ? 'All markets' : f.market} · {f.channel === 'all' ? 'All channels' : f.channel === 'retail' ? 'Retail' : 'Restaurants'} · {f.comparison === 'none' ? 'No comparison' : f.comparison === 'year' ? 'Prior-year comparison' : 'Previous-period comparison'}</summary>
     <LiveFilterForm label="Analytics filters" className="analytics-filter-grid" key={`${f.preset}:${f.start}:${f.end}:${f.channel}:${f.market}:${f.comparison}`}>
       <input type="hidden" name="page" value="1" />
       <label>Date range<select name="preset" defaultValue={f.preset}><option value="7">Last 7 Days</option><option value="30">Last 30 Days</option><option value="mtd">Month to Date</option><option value="qtd">Quarter to Date</option><option value="ytd">Year to Date</option><option value="12m">Last 12 Months</option><option value="custom">Custom</option></select></label>

@@ -23,7 +23,7 @@ import { InstagramSummary } from './InstagramSummary';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
-export const metadata = buildPageMetadata('Instagram Insights');
+export const metadata = buildPageMetadata('Social Media Analytics');
 
 const pilotAccounts = [
   { handle: 'echospirits', label: 'Echo Spirits' },
@@ -60,7 +60,7 @@ function connectionMessage(error: unknown) {
   if (error instanceof InstagramInsightsError && error.code === 190) {
     return 'The Instagram connection has expired or been revoked. Replace the read-only Meta credential to reconnect.';
   }
-  return 'Instagram Insights could not be retrieved. Try refreshing in a moment.';
+  return 'Social Media Analytics could not be retrieved. Try refreshing in a moment.';
 }
 
 export default async function InstagramInsightsPage({
@@ -110,10 +110,10 @@ export default async function InstagramInsightsPage({
   }
 
   const data = await loadPosts();
-  return <div className="instagram-insights">
-    <Link href="/analytics">← Analytics</Link>
+  return <div className="analytics-workspace instagram-insights">
+    <Link className="analytics-back" href="/analytics">← Analytics</Link>
     <PageHeader
-      title="Instagram Insights"
+      title="Social Media Analytics"
       meta={<span>@{account.handle}</span>}
       actions={data.state !== 'unconfigured' ? <a className="button secondary" href={refreshHref}>Refresh metrics</a> : undefined}
     />

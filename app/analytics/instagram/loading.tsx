@@ -1,8 +1,8 @@
 import { PageHeader } from '../../components/PageChrome';
 
 export default function InstagramInsightsLoading() {
-  return <>
-    <PageHeader title="Instagram Insights" />
-    <p role="status">Loading Instagram Insights…</p>
-  </>;
+  return <div className="analytics-workspace" aria-busy="true">
+    <PageHeader title="Social Media Analytics" />
+    <p role="status">Loading Social Media Analytics…</p>
+  </div>;
 }
