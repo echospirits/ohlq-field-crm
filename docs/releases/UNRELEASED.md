@@ -1,5 +1,9 @@
 # Unreleased
 
+## Instagram Insights — December 10, 2026
+
+Echo administrators can view 7-, 30-, and 90-day account summaries, follower changes, and recent post metrics for the three Echo Instagram accounts. See the [0.15.25 release notes](0.15.25.md).
+
 ## Stock availability in Retail Intelligence — December 9, 2026
 
 Dead Inventory now requires 45 verified in-stock reporting days without a sale. A confirmed stockout restarts the count. The Recently restocked filter and each store's Intelligence tab show how many verified selling days have elapsed. See the [0.15.24 release notes](0.15.24.md).
