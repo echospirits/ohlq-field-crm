@@ -1,8 +1,18 @@
 import type { Prisma } from '@prisma/client';
+import { AGENCY_INTELLIGENCE_RULES_VERSION } from './agencyIntelligenceConfig';
+
+// Old saved recommendations used different criteria. Other actions remain visible during a refresh.
+export const agencySalesRiskVersionWhere = {
+  OR: [
+    { opportunityState: { notIn: ['AT_RISK', 'DEAD_INVENTORY'] } },
+    { rulesVersion: AGENCY_INTELLIGENCE_RULES_VERSION },
+  ],
+} satisfies Prisma.AgencyProductIntelligenceWhereInput;
 
 export const RECENTLY_RESTOCKED = 'RECENTLY_RESTOCKED';
 
 export const recentlyRestockedProductWhere = {
+  rulesVersion: AGENCY_INTELLIGENCE_RULES_VERSION,
   status: 'RESOLVED',
   opportunityState: 'INSUFFICIENT_EVIDENCE',
   recommendedAction: 'MONITOR',

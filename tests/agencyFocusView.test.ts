@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AgencyOpportunityInventoryCell } from '../app/components/AgencyOpportunityInventoryCell';
 import { getAgencyOpportunitySales90 } from '../lib/agencyFocusSales';
 import { RECENTLY_RESTOCKED, agencyFocusHref, agencyFocusPageNumber, recentlyRestockedProductWhere } from '../lib/agencyFocusView';
+import { AGENCY_INTELLIGENCE_RULES_VERSION } from '../lib/agencyIntelligenceConfig';
 import { formatDateOnly } from '../lib/dateTime';
 import { getRetailReplenishmentAlerts, retailReplenishmentWhere } from '../lib/retailReplenishmentAlerts';
 import { ECHO_VENDOR_ID, getOhlqWindowStartDate } from '../lib/ohlqSalesData';
@@ -24,6 +25,20 @@ test('agency action filter URLs retain account and search context with safe enco
   assert.equal(filtered.searchParams.get('state'), 'RESTOCK');
   assert.equal(agencyFocusHref({ ...query, state: undefined }), '/agency-focus?agencyId=agency-1&q=Rum+%26+rye');
   assert.equal(agencyFocusHref({ q: ' ' }), '/agency-focus');
+});
+
+test('Retail Intelligence keeps All actions separate and groups the three filter families', () => {
+  const source = readFileSync('app/agency-focus/page.tsx', 'utf8');
+  const filters = source.slice(source.indexOf('const filterGroups'), source.indexOf('const stringList'));
+  assert.match(filters, /label: 'Inventory',\s+states: \[RECENTLY_RESTOCKED, AgencyProductOpportunityState\.STOCKOUT, AgencyProductOpportunityState\.RESTOCK\]/);
+  assert.match(filters, /label: 'Lack of sales',\s+states: \[AgencyProductOpportunityState\.AT_RISK, AgencyProductOpportunityState\.DEAD_INVENTORY\]/);
+  assert.match(filters, /label: 'Store opportunities',\s+states: \[AgencyProductOpportunityState\.PLACEMENT_OPPORTUNITY, AgencyProductOpportunityState\.ACTIVATION_OPPORTUNITY\]/);
+  assert.match(source, />All actions<\/Link>\s+\{filterGroups\.map/);
+  assert.match(source, /role="group" aria-labelledby=\{labelId\}/);
+  assert.match(source, /aria-current=\{state === value \? 'page' : undefined\} href=\{agencyFocusHref\(\{ \.\.\.query, state: value, page: 1 \}\)\}/);
+  assert.match(source, /AND: \[\s+agencySalesRiskVersionWhere,\s+\.\.\.\(replenishmentAlerts/);
+  assert.match(source, /atRiskInStockDaysWithoutSale, deadInventoryInStockDaysWithoutSale \} = agencyIntelligenceConfig\.inventory/);
+  assert.match(source, /emptyMessage = `This view requires \$\{salesRiskThreshold\}\.`/);
 });
 
 test('agency focus exposes comparison facts and the decisive reason while preserving action context', () => {
@@ -59,6 +74,7 @@ test('recent restock monitoring is searchable on its own and never renders recom
     agencyId: 'agency-1', state: 'RECENTLY_RESTOCKED', q: '2802B', page: '2',
   });
   assert.deepEqual(recentlyRestockedProductWhere, {
+    rulesVersion: AGENCY_INTELLIGENCE_RULES_VERSION,
     status: 'RESOLVED',
     opportunityState: 'INSUFFICIENT_EVIDENCE',
     recommendedAction: 'MONITOR',

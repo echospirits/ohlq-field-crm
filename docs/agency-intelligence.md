@@ -22,7 +22,7 @@ The transparent rule-based model uses:
 - peer carry rate and peer 30-day velocity
 - D8 tasting eligibility
 - linked wholesale influence as a small supporting signal
-- penalties for dead inventory and at-risk inventory status
+- penalties for verified slow sell-through and inactive listing statuses
 
 Fit bands are High (65+), Medium (40–64), and Low (below 40). Rules and thresholds live in `lib/agencyIntelligenceConfig.ts`; each refreshed record stores the active rules and scoring versions.
 
@@ -30,10 +30,11 @@ Fit bands are High (65+), Medium (40–64), and Low (below 40). Rules and thresh
 
 - Out of stock: zero on hand for 10 consecutive daily inventory reports and at least one current case in the store’s supplying warehouse → Restock.
 - Restock: inventory below the reported minimum for 10 consecutive daily inventory reports, with bottles still on hand on the latest report and at least one current case in the store’s supplying warehouse.
-- Dead inventory: sufficient current stock (at least three and at or above the reported minimum) with at least 45 verified in-stock reporting days without a sale → Investigate. The refresh looks back up to 90 calendar days and counts positive stock only on dates with reconciled inventory and sales. The latest verified zero stock or observed positive retail or wholesale sale restarts the count. Missing or unreconciled dates add no time. Returns cannot cancel out observed positive sales when determining the restart date.
-- Recently restocked: a confirmed return to stock too recent for 45 reporting days to have elapsed → Monitor. Retail Intelligence and the store's Intelligence tab show the observed selling days. When history is thin and a recent restock cannot explain the shortfall, the engine records limited stock history.
-- Missing placement: no current placement and High fit → Seek placement.
-- At risk: previously placed High-fit item disappeared or inventory status indicates removal/inactivity → Investigate.
+- At Risk recommends **Investigate** at 30–59 verified in-stock reporting days without a sale.
+- Dead Inventory recommends **Investigate** from 60 verified in-stock reporting days without a sale. Both require a current listing with no inactive status, at least three bottles on hand, and stock meeting the reported minimum. The refresh looks back up to 90 calendar days and counts positive stock only on dates with reconciled inventory and sales. The latest verified zero stock or observed positive retail or wholesale sale restarts the count. Missing or unreconciled dates add no time. Returns cannot cancel out observed positive sales when determining the restart date.
+- Recently restocked recommends **Monitor** after a confirmed return to stock, with fewer than 45 calendar dates since that observation and fewer than 30 verified in-stock days. Retail Intelligence and the store's Intelligence tab show the verified days toward the 30-day threshold.
+- High-fit products without a current or previous placement get **Seek placement**. Placement evidence can still show previously listed products.
+- Thin stock history, inactive listings, and previous placements missing from the latest inventory get **Monitor**.
 - Healthy: inventory is present without an exception → Maintain/Winning according to fit.
 - Insufficient data: no current placement and inadequate fit evidence → Monitor.
 
@@ -43,7 +44,7 @@ V1 groups Agencies deterministically by inventory district, falling back to coun
 
 ## Tasting recommendation
 
-A tasting is recommended only when the Agency is D8 eligible, at least two bottles are on hand, fit is at least 55, 30-day retail sales are four bottles or fewer, and no Agency visit has been recorded in 90 days. Zero/low inventory takes precedence, so the engine recommends restocking before tasting.
+A tasting is recommended only when the Agency is D8 eligible, at least two bottles are on hand, fit is at least 55, 30-day retail sales are four bottles or fewer, and no Agency visit has been recorded in 90 days. Restocking and qualified slow sell-through take precedence over tasting.
 
 ## Wholesale influence
 

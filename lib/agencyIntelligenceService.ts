@@ -16,7 +16,7 @@ import {
   calculatePeerComparison,
   getMeaningfulAgencyChange,
   isActionableAgencyOpportunity,
-  isDeadInventoryCandidate,
+  isUnsoldInventoryCandidate,
   type AgencyProductAnalysis,
   type AgencyProductSignals,
   type IntelligenceBand,
@@ -314,7 +314,7 @@ export async function refreshAgencyIntelligence({
     const agencyNumber = normalizeOhlqId(row.agencyNumber);
     if (!agencyNumber || !refreshedAgencyNumbers.has(agencyNumber) ||
         row.snapshotDate.getTime() !== inventoryReportDate.getTime() ||
-        !isDeadInventoryCandidate({
+        !isUnsoldInventoryCandidate({
           currentPlacement: true,
           onHand: row.onHand,
           minimum: row.minimum,
@@ -464,7 +464,7 @@ export async function refreshAgencyIntelligence({
         daysSinceLastVisit: daysBetween(inventoryReportDate, latestVisitByAgencyId.get(agency.id) ?? null),
         wholesaleInfluenceBand: wholesale.band,
       };
-      if (isDeadInventoryCandidate(signals)) {
+      if (isUnsoldInventoryCandidate(signals)) {
         signals.stockAvailability = assessAgencyStockAvailability(availabilityEvidence, salesReportDate);
       }
       productResults.push({
@@ -584,9 +584,8 @@ export async function refreshAgencyIntelligence({
       });
       productsProcessed += 1;
 
-      // An inconclusive inventory signal does not complete work a user already accepted.
-      const awaitingStockEvidence = stockAvailability && stockAvailability.status !== 'QUALIFIED';
-      if (!actionable && !awaitingStockEvidence) {
+      // An inconclusive inventory signal cannot complete work a user already accepted.
+      if (!actionable && product.analysis.inventoryState !== 'INSUFFICIENT_DATA') {
         await db.worklistItem.updateMany({
           where: {
             agencyProductIntelligenceId: persisted.id,

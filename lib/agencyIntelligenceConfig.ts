@@ -1,11 +1,13 @@
-export const AGENCY_INTELLIGENCE_RULES_VERSION = 'AGENCY_RULES_V3';
-export const AGENCY_INTELLIGENCE_SCORING_VERSION = 'AGENCY_RETAIL_FIT_V2';
+export const AGENCY_INTELLIGENCE_RULES_VERSION = 'AGENCY_RULES_V4';
+export const AGENCY_INTELLIGENCE_SCORING_VERSION = 'AGENCY_RETAIL_FIT_V3';
 
 export const agencyIntelligenceConfig = {
   inventory: {
     understockedDaysOfSupply: 14,
-    deadInventoryInStockDaysWithoutSale: 45,
-    deadInventoryMinimumOnHand: 3,
+    atRiskInStockDaysWithoutSale: 30,
+    deadInventoryInStockDaysWithoutSale: 60,
+    salesRiskMinimumOnHand: 3,
+    recentlyRestockedCalendarDays: 45,
   },
   fit: {
     highMinimum: 65,
