@@ -15,6 +15,7 @@ import { AgencyFocusSearch } from './AgencyFocusSearch';
 import { formatDateOnly } from '../../lib/dateTime';
 import { AGENCY_FOCUS_PAGE_SIZE, RECENTLY_RESTOCKED, agencyFocusHref, agencyFocusPageNumber, recentlyRestockedProductWhere } from '../../lib/agencyFocusView';
 import { getAgencyOpportunitySales90 } from '../../lib/agencyFocusSales';
+import { getRetailReplenishmentAlerts, isRetailReplenishmentState, RETAIL_REPLENISHMENT_DAYS, retailReplenishmentWhere } from '../../lib/retailReplenishmentAlerts';
 import { AgencyOpportunityInventoryCell } from '../components/AgencyOpportunityInventoryCell';
 import { AGENCY_OPPORTUNITY_SALES_LABEL, AgencyOpportunitySalesCell } from '../components/AgencyOpportunitySalesCell';
 import { TargetAccountMarker } from '../components/TargetAccountMarker';
@@ -38,7 +39,7 @@ const stateLabels: Record<AgencyFocusState, string> = {
   PLACEMENT_OPPORTUNITY: 'Placement',
   RECENTLY_RESTOCKED: 'Recently restocked',
   RESTOCK: 'Restock',
-  STOCKOUT: 'Stockout',
+  STOCKOUT: 'Out of stock',
   WINNING: 'Winning',
 };
 
@@ -93,12 +94,17 @@ export default async function AgencyFocusPage({
       </Suspense>
     </div>;
   }
+  const isReplenishmentView = isRetailReplenishmentState(state);
+  const replenishmentAlerts = !isRestockedView && (!state || isReplenishmentView)
+    ? await getRetailReplenishmentAlerts(organizationId, { agencyId: query.agencyId })
+    : undefined;
   const [opportunities, users] = await Promise.all([prisma.agencyProductIntelligence.findMany({
     where: {
       organizationId,
       ...(isRestockedView ? recentlyRestockedProductWhere : {
         status: { in: [OpportunityStatus.OPEN, OpportunityStatus.ACTIONED] },
         opportunityState: state ?? { in: actionableStates },
+        ...(replenishmentAlerts ? { AND: retailReplenishmentWhere(replenishmentAlerts.keys()) } : {}),
       }),
       ...(query.agencyId ? { agencyId: query.agencyId } : {}),
       ...(search ? { OR: [
@@ -132,6 +138,13 @@ export default async function AgencyFocusPage({
   ]);
   const targetedAgencyIds = new Set(targetedAgencies.map((item) => item.externalAccountId));
   const hasMore = opportunities.length > AGENCY_FOCUS_PAGE_SIZE;
+  const hasFilters = Boolean(state || search || query.agencyId);
+  let emptyMessage = 'No active recommendations are available yet. Check data freshness or browse your retail accounts.';
+  if (isReplenishmentView && !search && !query.agencyId) {
+    emptyMessage = `Alerts require ${RETAIL_REPLENISHMENT_DAYS} consecutive daily reports and a case in the supplying warehouse.`;
+  } else if (hasFilters) {
+    emptyMessage = 'Try another action type, clear your search, or show all retail accounts.';
+  }
   const resultKind = isRestockedView ? 'product' : 'action';
   const resultCount = `${visibleOpportunities.length} ${resultKind}${visibleOpportunities.length === 1 ? '' : 's'}`;
   const returnTo = agencyFocusHref({ agencyId: query.agencyId, state: selectedState, q: search, page });
@@ -174,7 +187,8 @@ export default async function AgencyFocusPage({
           <AgencyOpportunityInventoryCell opportunity={item} />
           <AgencyOpportunitySalesCell opportunity={item} sales90={sales90ById.get(item.id)} />
           <td data-label="Evidence">
-            {stringList(item.reasons)[0] ? <p className="intelligence-key-reason agency-focus-key-reason">{stringList(item.reasons)[0]}</p> : null}
+            {replenishmentAlerts?.has(item.id) ? <p className="intelligence-key-reason agency-focus-key-reason">{RETAIL_REPLENISHMENT_DAYS}+ days {item.opportunityState === 'STOCKOUT' ? 'out of stock' : 'below minimum'} · {replenishmentAlerts.get(item.id)} has case inventory</p> : null}
+            {!replenishmentAlerts?.has(item.id) && stringList(item.reasons)[0] ? <p className="intelligence-key-reason agency-focus-key-reason">{stringList(item.reasons)[0]}</p> : null}
             <small>Fit {item.fitScore} · {titleCase(item.fitBand)} · Peer carry {item.peerCarryPercent === null ? 'Unavailable' : `${Math.round(item.peerCarryPercent)}%`}</small>
             {stringList(item.reasons).length > 1 ? <details className="compact-details"><summary>Why this recommendation?</summary><ul aria-label="Recommendation evidence">{stringList(item.reasons).slice(1).map((reason) => <li key={reason}>{reason}</li>)}</ul></details> : null}
           </td>
@@ -188,7 +202,7 @@ export default async function AgencyFocusPage({
         </tr>)}</tbody>
       </table>
     </div> : isRestockedView ? <div className="empty-state"><h2>No matching recently restocked products</h2><Link href={agencyFocusHref({ agencyId: query.agencyId, q: search })}>Show all actions</Link></div>
-      : <div className="empty-state"><h2>No matching retail actions</h2><p>{state || search || query.agencyId ? 'Try another action type, clear your search, or show all retail accounts.' : 'No active recommendations are available yet. Check data freshness or browse your retail accounts.'}</p><Link href={state || search || query.agencyId ? '/agency-focus' : '/agencies'}>{state || search || query.agencyId ? 'Show all actions' : 'Browse retail accounts'}</Link></div>}
+      : <div className="empty-state"><h2>No matching retail actions</h2><p>{emptyMessage}</p><Link href={hasFilters ? '/agency-focus' : '/agencies'}>{hasFilters ? 'Show all actions' : 'Browse retail accounts'}</Link></div>}
     {pagination}
   </div>;
 }

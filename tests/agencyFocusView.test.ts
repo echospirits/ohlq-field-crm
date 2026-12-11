@@ -8,6 +8,7 @@ import { AgencyOpportunityInventoryCell } from '../app/components/AgencyOpportun
 import { getAgencyOpportunitySales90 } from '../lib/agencyFocusSales';
 import { RECENTLY_RESTOCKED, agencyFocusHref, agencyFocusPageNumber, recentlyRestockedProductWhere } from '../lib/agencyFocusView';
 import { formatDateOnly } from '../lib/dateTime';
+import { getRetailReplenishmentAlerts, retailReplenishmentWhere } from '../lib/retailReplenishmentAlerts';
 import { ECHO_VENDOR_ID, getOhlqWindowStartDate } from '../lib/ohlqSalesData';
 
 test('source report dates do not shift backward in Eastern time', () => {
@@ -164,4 +165,32 @@ test('shared Intelligence navigation group appears on desktop and mobile without
   assert.match(source, /label: 'Intelligence', items/);
   assert.match(source, /event.currentTarget.open = false/);
   assert.match(source, /prefix: '\/agency-focus'.*label: 'Retail Intelligence'/);
+});
+
+test('retail replenishment alerts match the supplying warehouse and preserve explicit assignments', async () => {
+  const db = {
+    $queryRaw: async (query: Prisma.Sql) => {
+      assert.ok(query.values.includes('org-a'));
+      assert.ok(query.values.includes('agency-a'));
+      assert.ok(query.values.includes('2026-11-02'));
+      assert.ok(query.values.includes('2026-11-01'));
+      assert.ok(query.values.includes(9));
+      assert.ok(query.values.includes(10));
+      assert.ok(query.values.some((value) => value instanceof Date && value.toISOString() === '2026-11-02T05:00:00.000Z'));
+      return [
+        { id: 'explicit', agencyNumber: '20001', assignedWarehouse: ' gpt ', stockedWarehouses: ['GPT'] },
+        { id: 'wrong-warehouse', agencyNumber: '10001', assignedWarehouse: 'GRN', stockedWarehouses: ['GPT'] },
+        { id: 'prefix', agencyNumber: '40001', assignedWarehouse: null, stockedWarehouses: ['GRN'] },
+        { id: 'unknown', agencyNumber: '90001', assignedWarehouse: null, stockedWarehouses: ['GPT', 'GRN'] },
+      ];
+    },
+  } as unknown as PrismaClient;
+
+  const alerts = await getRetailReplenishmentAlerts('org-a', { agencyId: 'agency-a', db, now: new Date('2026-11-02T15:00:00Z') });
+  assert.deepEqual([...alerts], [['explicit', 'GPT'], ['prefix', 'GRN']]);
+  assert.deepEqual(retailReplenishmentWhere(alerts.keys()), {
+    OR: [{ opportunityState: { notIn: ['RESTOCK', 'STOCKOUT'] } }, { id: { in: ['explicit', 'prefix'] } }],
+  });
+  assert.deepEqual(retailReplenishmentWhere([]).OR?.[1], { id: { in: [] } });
+  assert.match(readFileSync('app/agency-focus/page.tsx', 'utf8'), /STOCKOUT: 'Out of stock'/);
 });
