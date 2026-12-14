@@ -105,6 +105,39 @@ describe('getWholesaleRecentPurchases', () => {
     assert.equal(unlinked.all.purchaseLineCount, 0);
   });
 
+  it('ignores a transient directory conflict for The Silos but keeps its reported purchases across agencies', async () => {
+    const account = { id: 'silos', licenseeId: '1998001', address: '810 E 1st St', city: 'Dayton', state: 'OH', zip: '45402' };
+    const directory = [
+      { ...account, name: 'The Silos', ownership: 'Local operator' },
+      { licenseeId: '01998001-1', name: 'Brandt', ownership: 'Transient wholesale', address: '4563 Roosevelt Blvd Unit 6', city: 'Middletown', state: 'OH', zip: '45044' },
+    ];
+    const sale = { permitNumber: '01998001-1', reportDate: new Date('2026-12-13'), agencyId: '10562', brand: 'OTHER', vendor: 'OTHER' };
+    const db = {
+      wholesaleAccount: { findMany: async () => [account] },
+      account: {
+        findMany: async ({ select }: { select: Record<string, boolean> }) => {
+          assert.equal(select.name, true);
+          assert.equal(select.ownership, true);
+          return directory.map(row => Object.fromEntries(Object.entries(row).filter(([field]) => select[field])));
+        },
+      },
+      ohlqAnnualSalesByWholesaleRow: {
+        findFirst: async () => ({ reportDate: sale.reportDate }),
+        findMany: async () => [
+          { ...sale, brand: '2847B', vendor: ECHO_VENDOR_ID, wholesaleBottlesSold: 13 },
+          { ...sale, wholesaleBottlesSold: 71 },
+          { ...sale, agencyId: '90122', wholesaleBottlesSold: 54 },
+          { ...sale, permitNumber: '01998001-2', wholesaleBottlesSold: 99 },
+        ],
+      },
+      ohlqBrandMasterItem: { findMany: async () => [] },
+    } as unknown as PrismaClient;
+
+    const result = await getWholesaleRecentPurchases({ db, account, config: getTenantConfig() });
+    assert.deepEqual([result.tracked.totalBottlesSold, result.all.totalBottlesSold], [13, 138]);
+    assert.equal(result.all.purchaseLineCount, 3);
+  });
+
   it('returns every aggregated item in bottle-descending, name-ascending, stable code order', async () => {
     const rows = Array.from({ length: 277 }, (_, index) => ({
       agencyId: '10101', brand: `ITEM${String(index).padStart(3, '0')}`,
