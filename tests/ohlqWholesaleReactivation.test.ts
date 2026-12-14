@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { WorklistStatus, type PrismaClient } from '@prisma/client';
+import { getSalesPermitKeys } from '../lib/ohlqWholesaleMatching';
 import {
   buildWholesaleReactivationAnalysis,
   findOhlqWholesaleReactivationCandidates,
@@ -98,7 +99,7 @@ describe('buildWholesaleReactivationAnalysis', () => {
   it('flags Licensee IDs with Echo purchases in 90 days and none in 30 days', () => {
     const result = buildWholesaleReactivationAnalysis({
       accounts: [
-        { id: 'wholesale-1', licenseeId: '72045', name: 'Adriennes White Rabbit' },
+        { id: 'wholesale-1', licenseeId: '72045', licenseeIds: ['00072045-1'], name: 'Adriennes White Rabbit' },
         { id: 'wholesale-2', licenseeId: 'T40949003', name: 'Recent Buyer' },
         { id: 'wholesale-3', licenseeId: 'COLD-1', name: 'Cold Buyer' },
       ],
@@ -161,6 +162,54 @@ describe('buildWholesaleReactivationAnalysis', () => {
     assert.equal(result.candidates[0].wholesaleAccountId, 'wholesale-1');
     assert.equal(result.candidates[0].licenseeId, 'PRIMARY-1');
   });
+
+  it('keeps bare and sibling permits separate when only one location bought recently', () => {
+    const result = buildWholesaleReactivationAnalysis({
+      accounts: [
+        { id: 'bare', licenseeId: '72045', name: 'Bare' },
+        { id: 'first', licenseeId: '72045-0001', name: 'First' },
+        { id: 'second', licenseeId: '72045-0002', name: 'Second' },
+      ],
+      rows: [
+        purchaseRow({ permitNumber: '00072045', wholesaleBottlesSold: 3 }),
+        purchaseRow({ permitNumber: '00072045-1' }),
+        purchaseRow({ permitNumber: '00072045-2', reportDate: new Date('2026-05-06') }),
+      ],
+      runAt,
+    });
+
+    assert.deepEqual(result.candidates.map((c) => [c.wholesaleAccountId, c.totalWholesaleBottlesSold]), [
+      ['bare', 3],
+      ['first', 2],
+    ]);
+    const plan = planWholesaleReactivationWorklistSync({
+      candidates: [],
+      existingItems: [
+        worklistItem({ wholesaleAccountId: 'bare', licenseeId: '72045' }),
+        worklistItem({ wholesaleAccountId: 'first', licenseeId: '00072045-1' }),
+        worklistItem({ wholesaleAccountId: 'second', licenseeId: '72045-0002' }),
+      ],
+      recentBuyerPurchaseDatesByLicenseeId: result.recentBuyerPurchaseDatesByLicenseeId,
+    });
+    assert.deepEqual(plan.reviewItems.map(({ item }) => item.wholesaleAccountId), ['second']);
+  });
+
+  it('does not credit either owner when multiple accounts claim the same normalized permit', () => {
+    const accounts = [
+      { id: 'one', licenseeId: '72045-0001', name: 'One' },
+      { id: 'two', licenseeId: '00072045-1', name: 'Two' },
+    ];
+    const lapsed = buildWholesaleReactivationAnalysis({ accounts, rows: [purchaseRow({})], runAt });
+    assert.deepEqual(lapsed.candidates, []);
+    assert.deepEqual(lapsed.unmatchedLicenseeIds, ['00072045-1']);
+
+    const recent = buildWholesaleReactivationAnalysis({
+      accounts,
+      rows: [purchaseRow({ reportDate: new Date('2026-05-06') })],
+      runAt,
+    });
+    assert.equal(recent.recentBuyerPurchaseDatesByLicenseeId.size, 0);
+  });
 });
 
 describe('findOhlqWholesaleReactivationCandidates', () => {
@@ -200,7 +249,8 @@ describe('findOhlqWholesaleReactivationCandidates', () => {
     assert.equal(result.candidates.length, 1);
     assert.equal(result.candidates[0].licenseeId, '00072045-1');
     assert.equal(result.candidates[0].items[0].itemName, 'Echo Vodka');
-    assert.equal(result.recentBuyerLicenseeIds.has('77777'), true);
+    assert.deepEqual(result.recentBuyerLicenseeIds, new Set(getSalesPermitKeys('77777-0001')));
+    assert.equal(result.recentBuyerLicenseeIds.has('77777'), false);
     assert.deepEqual(result.unmatchedLicenseeIds, []);
   });
 
@@ -241,7 +291,26 @@ describe('findOhlqWholesaleReactivationCandidates', () => {
     assert.equal(result.candidates[0].licenseeId, '02831291-1');
   });
 
-  it('does not flag a lapsed duplicate when a related Licensee ID purchased recently', async () => {
+  it('keeps a lapsed location eligible when only a sibling has a recent stored purchase', async () => {
+    const db = {
+      wholesaleAccount: {
+        findMany: async ({ where }: { where: { ohlqLastEchoPurchaseDate: { lt?: Date } } }) =>
+          where.ohlqLastEchoPurchaseDate.lt
+            ? [{
+                id: 'first',
+                licenseeId: '03253033-1',
+                name: 'First',
+                ohlqLastEchoPurchaseBottles: 2,
+                ohlqLastEchoPurchaseDate: new Date('2026-04-01'),
+              }]
+            : [{ licenseeId: '03253033-2', ohlqLastEchoPurchaseDate: new Date('2026-05-06') }],
+      },
+    };
+    const result = await findOhlqWholesaleReactivationCandidates({ db: db as unknown as PrismaClient, runAt });
+    assert.deepEqual(result.candidates.map((c) => c.wholesaleAccountId), ['first']);
+  });
+
+  it('does not flag a lapsed duplicate when an explicitly linked Licensee ID purchased recently', async () => {
     let findManyCalls = 0;
     const db = {
       wholesaleAccount: {
@@ -263,7 +332,7 @@ describe('findOhlqWholesaleReactivationCandidates', () => {
             : [
                 {
                   licenseeId: '03253033-1',
-                  licenseeIds: [],
+                  licenseeIds: [{ licenseeId: '3253033' }],
                   ohlqLastEchoPurchaseDate: new Date('2026-05-06T00:00:00.000Z'),
                 },
               ];
@@ -368,10 +437,7 @@ describe('planWholesaleReactivationWorklistSync', () => {
     const plan = planWholesaleReactivationWorklistSync({
       candidates: [],
       existingItems: [worklistItem({})],
-      recentBuyerPurchaseDatesByLicenseeId: new Map([
-        ['00072045-1', purchasedAgainAt],
-        ['72045', purchasedAgainAt],
-      ]),
+      recentBuyerPurchaseDatesByLicenseeId: new Map(getSalesPermitKeys('72045-0001').map((key) => [key, purchasedAgainAt])),
     });
 
     assert.equal(plan.reviewItems.length, 1);

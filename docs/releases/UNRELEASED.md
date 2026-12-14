@@ -1,5 +1,9 @@
 # Unreleased
 
+## Wholesale purchase attribution — December 14, 2026
+
+Purchases now match a unique full permit or a saved permit alias. A different numeric suffix requires the same permit base and a matching street address and locality from the directory entry for the reported permit. Sharing a street, ZIP code, address or official account link alone never credits a sale. Unresolved permits remain unattributed. The inclusive 30-day window and organization product filters are unchanged. This applies to live reads and new purchase processing. Existing ledger history and cached snapshots are not rewritten. No schema, dependency, environment or feature flag change. See the [0.15.29 release notes](0.15.29.md).
+
 ## Retail Intelligence sales-risk thresholds and filter groups — December 11, 2026
 
 At Risk covers 30–59 verified in-stock days without a sale. Dead Inventory starts at 60. Both use the same stock, sales coverage and reset rules. Filters group inventory, slow sales and store opportunities alongside All actions. Saved recommendations update through the existing Retail Intelligence refresh.

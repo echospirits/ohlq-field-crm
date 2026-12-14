@@ -2,7 +2,9 @@ import type { OhlqBrandMasterItem, Prisma, PrismaClient } from '@prisma/client';
 import { formatOhlqDate } from './ohlqDataStatus';
 import {
   buildPermitNumberSearchConditions,
-  getOhlqLicenseeMatchKeys,
+  buildSalesPermitOwnerMap,
+  findPurchaseOwners,
+  getSalesPermitKeys,
   normalizeOhlqId,
   resolveOhlqWholesaleSalesLookup,
   salesPermitMatchesLookup,
@@ -163,18 +165,13 @@ export function summarizeLinkedWholesaleAccountSales({
     wholesaleBottlesSold: number;
   }>;
 }) {
-  const accountByPermitKey = new Map<string, string>();
+  const accountByPermitKey = buildSalesPermitOwnerMap(accounts);
   const rollups = new Map<string, LinkedWholesaleAccountSalesRollup>();
   accounts.forEach((account) => {
     rollups.set(account.id, { accountId: account.id, allBottles: 0, echoBottles: 0 });
-    [account.licenseeId, ...(account.licenseeIds ?? []).map((value) => value.licenseeId)].forEach((licenseeId) => {
-      getOhlqLicenseeMatchKeys(licenseeId).forEach((matchKey) => accountByPermitKey.set(matchKey, account.id));
-    });
   });
   rows.forEach((row) => {
-    const accountId = getOhlqLicenseeMatchKeys(row.permitNumber)
-      .map((matchKey) => accountByPermitKey.get(matchKey))
-      .find(Boolean);
+    const accountId = accountByPermitKey.get(getSalesPermitKeys(row.permitNumber)[0])?.id;
     if (!accountId) return;
     const rollup = rollups.get(accountId)!;
     rollup.allBottles += row.wholesaleBottlesSold;
@@ -355,7 +352,7 @@ export async function getWholesaleRecentPurchases({
   licenseeId?: string | null | undefined;
 }) {
   const lookupAccount = account ?? { licenseeId };
-  const lookup = await resolveOhlqWholesaleSalesLookup({ account: lookupAccount, db });
+  const lookup = resolveOhlqWholesaleSalesLookup(lookupAccount);
   const linkedLicenseeId = lookup.primaryLicenseeId ?? Array.from(lookup.permitNumbers)[0] ?? null;
   const permitNumberSearchConditions = buildPermitNumberSearchConditions(lookup);
 
@@ -394,12 +391,16 @@ export async function getWholesaleRecentPurchases({
     OR: permitNumberSearchConditions,
     reportDate: { gte: startDate, lte: endDate },
   };
-  const candidateRows = (
-    await db.ohlqAnnualSalesByWholesaleRow.findMany({
-      where: baseWhere,
-      orderBy: [{ reportDate: 'desc' }, { brand: 'asc' }, { agencyId: 'asc' }],
-    })
-  ).filter((row) => salesPermitMatchesLookup(row.permitNumber, lookup));
+  const rows = await db.ohlqAnnualSalesByWholesaleRow.findMany({
+    where: baseWhere,
+    orderBy: [{ reportDate: 'desc' }, { brand: 'asc' }, { agencyId: 'asc' }],
+  });
+  const owners = account?.id
+    ? await findPurchaseOwners(db, [...new Set(rows.map(row => row.permitNumber))], [...lookup.permitNumbers])
+    : null;
+  const candidateRows = rows.filter(row => owners
+    ? owners.get(getSalesPermitKeys(row.permitNumber)[0])?.id === account?.id
+    : salesPermitMatchesLookup(row.permitNumber, lookup));
   const trackedRows = candidateRows.filter((row) => isConfiguredTenantItem(row.vendor, row.brand, config));
   const itemCodes = candidateRows.map((record) => record.brand);
   const skuLookup = await getSkuLookup(db, itemCodes);

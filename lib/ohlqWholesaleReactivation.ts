@@ -6,7 +6,7 @@ import {
 } from '@prisma/client';
 import { isConfiguredTenantItem } from './ohlqSalesData';
 import { formatOhlqDate } from './ohlqDataStatus';
-import { getOhlqLicenseeMatchKeys, normalizeOhlqId } from './ohlqWholesaleMatching';
+import { buildSalesPermitOwnerMap, getSalesPermitKeys, normalizeOhlqId } from './ohlqWholesaleMatching';
 import { prisma } from './prisma';
 import { getTenantConfig } from './tenantConfig';
 import { ECHO_ORGANIZATION_ID } from './organizations';
@@ -236,16 +236,7 @@ export function buildWholesaleReactivationAnalysis({
   timeZone?: string;
 }): WholesaleReactivationAnalysis {
   const windows = getWholesaleReactivationWindows({ runAt, timeZone });
-  const accountByLicenseeKey = new Map<string, WholesaleReactivationAccount>();
-  accounts.forEach((account) => {
-    getAccountLicenseeIds(account).forEach((licenseeId) => {
-      getOhlqLicenseeMatchKeys(licenseeId).forEach((key) => {
-        if (!accountByLicenseeKey.has(key)) {
-          accountByLicenseeKey.set(key, account);
-        }
-      });
-    });
-  });
+  const accountByPermit = buildSalesPermitOwnerMap(accounts);
   const groups = new Map<
     string,
     {
@@ -264,39 +255,32 @@ export function buildWholesaleReactivationAnalysis({
     if (!isConfiguredTenantItem(row.vendor, row.brand)) continue;
 
     const licenseeId = normalizeOhlqId(row.permitNumber);
-    const licenseeKeys = getOhlqLicenseeMatchKeys(row.permitNumber);
-    if (!licenseeId || licenseeKeys.length === 0) continue;
+    const [permitKey] = getSalesPermitKeys(row.permitNumber);
+    if (!licenseeId || !permitKey) continue;
 
-    const account = licenseeKeys.map((key) => accountByLicenseeKey.get(key)).find(Boolean) ?? null;
-    const groupKey = account?.id ?? licenseeKeys[0];
+    const account = accountByPermit.get(permitKey);
+    const groupKey = account ? `account:${account.id}` : `permit:${permitKey}`;
 
     const reportTime = row.reportDate.getTime();
     if (reportTime < windows.ninetyDayStartDate.getTime() || reportTime > windows.runDate.getTime()) continue;
 
     const hasRecentPurchase = reportTime >= windows.recentStartDate.getTime();
-    if (hasRecentPurchase) {
+    // A permit claimed by multiple accounts cannot mark any of them as having purchased again.
+    if (hasRecentPurchase && account !== null) {
       recordRecentBuyerPurchase({
         dates: recentBuyerPurchaseDatesByLicenseeId,
-        keys: licenseeKeys,
+        keys: account
+          ? getAccountLicenseeIds(account).flatMap(getSalesPermitKeys).filter((key) => accountByPermit.get(key)?.id === account.id)
+          : [permitKey],
         purchaseDate: row.reportDate,
         recentBuyerLicenseeIds,
       });
-      if (account) {
-        getAccountLicenseeIds(account).forEach((licenseeId) => {
-          recordRecentBuyerPurchase({
-            dates: recentBuyerPurchaseDatesByLicenseeId,
-            keys: getOhlqLicenseeMatchKeys(licenseeId),
-            purchaseDate: row.reportDate,
-            recentBuyerLicenseeIds,
-          });
-        });
-      }
     }
 
     const group =
       groups.get(groupKey) ??
       {
-        account,
+        account: account ?? null,
         hasRecentPurchase: false,
         items: new Map<string, WholesaleReactivationItem>(),
         licenseeId: account?.licenseeId ?? licenseeId,
@@ -316,7 +300,6 @@ export function buildWholesaleReactivationAnalysis({
     if (reportTime > item.mostRecentPurchaseDate.getTime()) item.mostRecentPurchaseDate = row.reportDate;
     group.totalWholesaleBottlesSold += row.wholesaleBottlesSold;
     if (hasRecentPurchase) group.hasRecentPurchase = true;
-    if (!group.account && account) group.account = account;
     if (reportTime > group.mostRecentPurchaseDate.getTime()) group.mostRecentPurchaseDate = row.reportDate;
     group.items.set(row.brand, item);
     groups.set(groupKey, group);
@@ -401,7 +384,7 @@ export function planWholesaleReactivationWorklistSync({
   const getRecentPurchaseDateForItem = (item: ReactivationWorklistSnapshot) =>
     [...(item.licenseeIds ?? []), item.licenseeId]
       .filter(Boolean)
-      .flatMap((licenseeId) => getOhlqLicenseeMatchKeys(licenseeId))
+      .flatMap(getSalesPermitKeys)
       .map((key) => recentBuyerPurchaseDatesByLicenseeId.get(key))
       .filter((date): date is Date => Boolean(date))
       .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
@@ -509,7 +492,7 @@ export async function findOhlqWholesaleReactivationCandidates({
     getAccountLicenseeIds(account).forEach((licenseeId) => {
       recordRecentBuyerPurchase({
         dates: recentBuyerPurchaseDatesByLicenseeId,
-        keys: getOhlqLicenseeMatchKeys(licenseeId),
+        keys: getSalesPermitKeys(licenseeId),
         purchaseDate,
         recentBuyerLicenseeIds,
       });
@@ -520,7 +503,7 @@ export async function findOhlqWholesaleReactivationCandidates({
     .filter(
       (account) =>
         !getAccountLicenseeIds(account).some((licenseeId) =>
-          getOhlqLicenseeMatchKeys(licenseeId).some((key) => recentBuyerLicenseeIds.has(key)),
+          getSalesPermitKeys(licenseeId).some((key) => recentBuyerLicenseeIds.has(key)),
         ),
     )
     .map((account) => {

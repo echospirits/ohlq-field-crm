@@ -1,4 +1,4 @@
-import { getOhlqLicenseeMatchKeys } from './ohlqWholesaleMatching';
+import { buildSalesPermitOwnerMap, getSalesPermitKeys } from './ohlqWholesaleMatching';
 import type { SalesCoverage } from './wholesaleAssessment';
 
 export const isoDay = (date: Date) => date.toISOString().slice(0, 10);
@@ -23,12 +23,10 @@ export function representedWindow(asOf: Date, completeDates: Set<string>) {
 }
 export type AccountIdentity = { id: string; licenseeId: string | null; licenseeIds: { licenseeId: string }[] };
 export function identityCoverage(accounts: AccountIdentity[]) {
-  const owners = new Map<string, Set<string>>();
-  const keys = new Map(accounts.map(a => [a.id, [...new Set([a.licenseeId, ...a.licenseeIds.map(x => x.licenseeId)].flatMap(getOhlqLicenseeMatchKeys))]]));
-  for (const [id, aliases] of keys) for (const key of aliases) owners.set(key, new Set([...(owners.get(key) ?? []), id]));
+  const owners = buildSalesPermitOwnerMap(accounts);
   return new Map(accounts.map(a => {
-    const aliases = keys.get(a.id)!;
-    return [a.id, !aliases.length ? 'UNMATCHED' : aliases.some(key => owners.get(key)!.size > 1) ? 'AMBIGUOUS' : 'MATCHED'] as const;
+    const keys = [a.licenseeId, ...a.licenseeIds.map(x => x.licenseeId)].flatMap(getSalesPermitKeys);
+    return [a.id, !keys.length ? 'UNMATCHED' : keys.some(key => owners.get(key) === null) ? 'AMBIGUOUS' : 'MATCHED'] as const;
   }));
 }
 export function sourceCoverage({ asOf, completeDates, identity, hasPurchases, through }: {

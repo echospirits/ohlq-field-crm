@@ -4,6 +4,7 @@ import { ECHO_ORGANIZATION_ID, assertEchoOrganization } from './echoAccess';
 import { getOrganizationTenantConfig } from './tenantConfig';
 import { isRestaurantProductRestricted, loadRestaurantProductRestrictions } from './restaurantProductEligibility';
 import { buildDailyPurchaseEvents } from './opportunitySalesLedger';
+import { loadSalesPermitOwnerMap, salesIdentitySelect } from './ohlqWholesaleMatching';
 import { hasResearchIdentityChanged, readResearchEvidence } from './accountResearchQueue';
 import { isOutsideOhio, normalizeUsState } from './usStates';
 import { assessWholesaleAccount, ASSESSMENT_VERSION, type Assessment, type AssessmentInput, type UseEvidence } from './wholesaleAssessment';
@@ -61,13 +62,17 @@ export async function evaluateWholesaleAssessments({ db = prisma, asOfDate = new
         modelVersion: ASSESSMENT_VERSION, configurationId: 'loading', fullSweep: !accountIds, status: 'RUNNING', evidenceCounts: {}, sourceCoverage: {}, errors: [] } });
       runId = run.id;
     }
+    const captureLedger = reconcileLedger && !dryRun;
     const [config, decisions, catalog, latestReport, prior, inventoryStatus, available, identities] = await Promise.all([
       getOrganizationTenantConfig(organizationId, db), db.organizationProduct.findMany({ where: { organizationId } }), db.ohlqBrandMasterItem.findMany(),
       db.ohlqReportImportStatus.findFirst({ where: { dataSource: 'ANNUAL_SALES_SUMMARY_BY_WHOLESALE', status: 'COMPLETED' }, orderBy: { reportDate: 'desc' } }),
       db.wholesaleAccountAssessment.findFirst({ where: { organizationId }, orderBy: { asOfDate: 'desc' }, select: { asOfDate: true } }),
       db.ohlqTenantInventoryImportStatus.findFirst({ where: { organizationId }, orderBy: [{ reportDate: 'desc' }, { updatedAt: 'desc' }] }),
       db.ohlqAgencyInventoryCurrent.findMany({ where: { organizationId }, distinct: ['itemCode'], select: { itemCode: true } }),
-      db.wholesaleAccount.findMany({ where: { mergedIntoId: null, OR: [{ state: { in: ['OH','Ohio'], mode: 'insensitive' } }, { state: null }, { state: '' }] }, select: { id: true, licenseeId: true, licenseeIds: { select: { licenseeId: true } } } }),
+      db.wholesaleAccount.findMany({
+        where: { mergedIntoId: null, OR: [{ state: { in: ['OH','Ohio'], mode: 'insensitive' } }, { state: null }, { state: '' }] },
+        select: captureLedger ? salesIdentitySelect : { id: true, licenseeId: true, licenseeIds: { select: { licenseeId: true } } },
+      }),
     ]);
     // Age on wall-clock days, but never move a live assessment backwards for a backfill.
     const easternToday = new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(startedAt)}T00:00:00Z`);
@@ -100,17 +105,18 @@ export async function evaluateWholesaleAssessments({ db = prisma, asOfDate = new
       .map(r => `${isoDay(r.reportDate)}:${r.status}:${reportRevision(r)}`).sort().join('|');
     const inputsSourceRevision = sourceFingerprint(reports);
     // Targeted scoring reads account-scoped ledger history, never statewide raw rows.
-    if (reconcileLedger && !dryRun) {
+    if (captureLedger) {
       const captured = new Map((await db.wholesaleSalesLedgerDay.findMany({ where: { organizationId, reportDate: { gte: captureStart } } })).map(d => [isoDay(d.reportDate), d]));
-      for (const report of reports.filter(r => r.status === 'COMPLETED')) {
-        if (captured.get(isoDay(report.reportDate))?.sourceRevision === reportRevision(report)) continue;
+      const pending = reports.filter(r => r.status === 'COMPLETED' && captured.get(isoDay(r.reportDate))?.sourceRevision !== reportRevision(r));
+      const owners = pending.length ? await loadSalesPermitOwnerMap(db, identities) : undefined;
+      for (const report of pending) {
         await db.$transaction(async tx => {
           await renew(tx);
           const fresh = await tx.ohlqReportImportStatus.findUnique({ where: { id: report.id } });
           if (!fresh || fresh.status !== 'COMPLETED' || reportRevision(fresh) !== reportRevision(report)) throw new Error('Sales report changed; retry capture.');
           const raw = await tx.ohlqAnnualSalesByWholesaleRow.findMany({ where: { reportDate: report.reportDate } });
           if (raw.length !== report.rowCount || report.skippedRows > 0) return; // Pruned/unavailable: never certify coverage.
-          const events = buildDailyPurchaseEvents(raw, identities, catalog, config);
+          const events = buildDailyPurchaseEvents(raw, identities, catalog, config, owners);
           await tx.accountSalesEvent.deleteMany({ where: { organizationId, reportDate: report.reportDate, sourceKey: { startsWith: 'DAILY_V3:' } } });
           for (let i = 0; i < events.length; i += 1000) await tx.accountSalesEvent.createMany({ data: events.slice(i, i + 1000), skipDuplicates: true });
           await tx.wholesaleSalesLedgerDay.upsert({ where: { organizationId_reportDate: { organizationId, reportDate: report.reportDate } },

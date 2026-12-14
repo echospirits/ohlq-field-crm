@@ -2,11 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluateWholesaleAssessments, markWholesaleAssessmentSourceFailure } from '../lib/wholesaleAssessmentService';
 import { aggregatePurchases } from '../lib/wholesaleAssessmentInputs';
-import { sourceCoverage, representedWindow, windowDates } from '../lib/wholesaleAssessmentCoverage';
+import { identityCoverage, sourceCoverage, representedWindow, windowDates } from '../lib/wholesaleAssessmentCoverage';
 import { assessmentDb } from './fixtures/wholesaleAssessmentDb';
+
+test('assessment identity coverage flags only conflicting full permits, including explicit aliases', () => {
+  const coverage = identityCoverage([
+    { id: 'bare', licenseeId: '3453100', licenseeIds: [] },
+    { id: 'first', licenseeId: '03453100-1', licenseeIds: [{ licenseeId: '3453100-0001' }] },
+    { id: 'second', licenseeId: '03453100-2', licenseeIds: [] },
+    { id: 'other', licenseeId: '7722000', licenseeIds: [{ licenseeId: '3453100-0002' }] },
+    { id: 'missing', licenseeId: null, licenseeIds: [] },
+  ]);
+  assert.deepEqual(Object.fromEntries(coverage), {
+    bare: 'MATCHED', first: 'MATCHED', second: 'AMBIGUOUS', other: 'AMBIGUOUS', missing: 'UNMATCHED',
+  });
+});
 
 test('committed zero day, same-date corrections and retries replace ledger atomically without double counting', async () => {
   const f = assessmentDb(1), day = new Date(); day.setUTCDate(day.getUTCDate()-1); day.setUTCHours(0,0,0,0);
+  f.raw.account = { findMany: async () => [] };
   const report = { id:'report', reportDate:day, updatedAt:new Date(), rowCount:0, status:'COMPLETED' };
   let raw: any[] = [], events: any[] = [], checkpoint: any = null, deletes = 0;
   f.raw.ohlqReportImportStatus = { findFirst:async()=>report, findMany:async()=>[report], findUnique:async()=>report };
@@ -28,8 +42,42 @@ test('committed zero day, same-date corrections and retries replace ledger atomi
   assert.equal(events.length,0);assert.equal(deletes,3);
 });
 
+test('ledger capture resolves suffix addresses once across all pending days', async () => {
+  const f = assessmentDb(1);
+  const reports = [2, 1].map(offset => {
+    const reportDate = new Date();
+    reportDate.setUTCDate(reportDate.getUTCDate() - offset);
+    reportDate.setUTCHours(0, 0, 0, 0);
+    return { id: String(offset), reportDate, updatedAt: new Date(), rowCount: 2, skippedRows: 0, status: 'COMPLETED' };
+  });
+  let directoryReads = 0;
+  f.raw.account = { findMany: async () => {
+    directoryReads++;
+    return [
+      { ...f.accounts[0], licenseeId: '10000-0001' },
+      { ...f.accounts[0], licenseeId: '10000-0002', address: '2 Main St' },
+    ];
+  } };
+  f.raw.ohlqReportImportStatus = {
+    findFirst: async () => reports[1], findMany: async () => reports,
+    findUnique: async ({ where }: { where: { id: string } }) => reports.find(r => r.id === where.id),
+  };
+  f.raw.ohlqAnnualSalesByWholesaleRow.findMany = async ({ where }: { where: { reportDate: Date } }) =>
+    ['0010000-1', '0010000-2'].map((permitNumber, i) => ({
+      reportDate: where.reportDate, permitNumber, agencyId: 'A', vendor: 'V', brand: 'R', wholesaleBottlesSold: i + 1,
+    }));
+  const captured: number[] = [];
+  f.raw.accountSalesEvent.deleteMany = async () => {};
+  f.raw.accountSalesEvent.createMany = async ({ data }: { data: { bottles: number }[] }) => captured.push(...data.map(e => e.bottles));
+  f.raw.wholesaleSalesLedgerDay.upsert = async () => {};
+  await evaluateWholesaleAssessments({ db: f.db, organizationId: 'org_echo_spirits', reconcileLedger: true });
+  assert.equal(directoryReads, 1);
+  assert.deepEqual(captured, [1, 1]);
+});
+
 test('uncommitted and pruned/mismatched report rows never certify zero or discard prior ledger',async()=>{
   const f=assessmentDb(1);const report={id:'r',reportDate:new Date(),updatedAt:new Date(),rowCount:5,status:'COMPLETED'};
+  f.raw.account = { findMany: async () => [] };
   let deletes=0,certified=0;
   f.raw.ohlqReportImportStatus={findFirst:async()=>report,findMany:async()=>[report],findUnique:async()=>report};
   f.raw.accountSalesEvent.deleteMany=async()=>{deletes++;};f.raw.wholesaleSalesLedgerDay.upsert=async()=>{certified++;};
@@ -42,6 +90,7 @@ test('uncommitted and pruned/mismatched report rows never certify zero or discar
 
 test('an old Echo-only raw subset cannot replace a complete statewide ledger or certify a revised receipt', async () => {
   const f = assessmentDb(1);
+  f.raw.account = { findMany: async () => [] };
   const day = new Date(); day.setUTCDate(day.getUTCDate() - 40); day.setUTCHours(0, 0, 0, 0);
   const previousRevision = new Date(day.getTime() + 1_000);
   const report = { id: 'old-report', reportDate: day, updatedAt: new Date(day.getTime() + 2_000), rowCount: 2, skippedRows: 0, status: 'COMPLETED' };

@@ -1,13 +1,11 @@
-import { AccountType, type Prisma, type PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { normalizeOhioWholesaleCity } from './ohioWholesaleCities';
 import { normalizeOhlqAddressPart } from './ohlqAddressNormalization';
 
 export { normalizeOhlqAddressPart } from './ohlqAddressNormalization';
 
-const minimumStemSearchLength = 4;
-const maximumAddressAliasCandidates = 12;
-
 export type OhlqWholesaleLookupAccount = {
+  id?: string;
   address?: string | null;
   city?: string | null;
   licenseeId?: string | null;
@@ -28,11 +26,6 @@ type AddressIdentity = {
   city?: string | null;
   state?: string | null;
   zip?: string | null;
-};
-
-type OfficialAccountCandidate = AddressIdentity & {
-  id: string;
-  licenseeId: string | null;
 };
 
 export const normalizeOhlqId = (value: string | null | undefined) => {
@@ -90,41 +83,7 @@ export const areOhlqAddressesSame = (left: AddressIdentity, right: AddressIdenti
   return Boolean(leftCity && rightCity && leftCity === rightCity && leftState === rightState);
 };
 
-const getAddressStreetNumbers = (address: string | null | undefined) =>
-  Array.from(new Set(String(address ?? '').match(/\d+/g) ?? []));
-
-type OhlqLicenseeIdentity = {
-  family: string;
-  location: string | null;
-};
-
-const getOhlqLicenseeIdentity = (value: string | null | undefined): OhlqLicenseeIdentity | null => {
-  const normalized = normalizeOhlqId(value);
-  if (!normalized) return null;
-
-  const hyphenated = normalized.match(/^(\d+)-(\d+)$/);
-  if (hyphenated) {
-    return {
-      family: hyphenated[1].replace(/^0+/, '') || '0',
-      location: hyphenated[2].replace(/^0+/, '') || '0',
-    };
-  }
-
-  const compact = normalized.replace(/[^A-Z0-9]/g, '');
-  if (/^\d{10,}$/.test(compact) && /^00\d{2}$/.test(compact.slice(-4))) {
-    return {
-      family: compact.slice(0, -4).replace(/^0+/, '') || '0',
-      location: compact.slice(-4).replace(/^0+/, '') || '0',
-    };
-  }
-
-  if (/^\d+$/.test(compact)) {
-    return { family: compact.replace(/^0+/, '') || '0', location: null };
-  }
-
-  return { family: compact, location: null };
-};
-
+// Directory searches can use family stems. They never establish ownership of a sale.
 export const normalizeOhlqLicenseeMatchKey = (value: string | null | undefined) => {
   const normalized = normalizeOhlqId(value);
   if (!normalized) return null;
@@ -148,184 +107,156 @@ export const getOhlqLicenseeMatchKeys = (value: string | null | undefined) => {
   return Array.from(new Set([normalized, canonical, compactLocationStem].filter(Boolean) as string[]));
 };
 
+// One full permit identity per value. Only numeric padding and the OHLQ compact
+// location format are interchangeable. A missing suffix is never a wildcard.
+export function getSalesPermitKeys(value: string | null | undefined): string[] {
+  const permit = normalizeOhlqId(value);
+  if (!permit) return [];
+  const segmented = permit.replace(/^(\d{6,})(00\d{2})$/, '$1-$2');
+  return [segmented.split('-').map(part => /^\d+$/.test(part) ? part.replace(/^0+(?=\d)/, '') : part).join('-')];
+}
+
+// Substrings can fetch padded candidates. Only a full key can accept a row.
+export function getSalesPermitSearchTokens(value: string | null | undefined): string[] {
+  const [key] = getSalesPermitKeys(value);
+  if (!key) return [];
+  return [key.split('-')[0] || key];
+}
+
 export const licenseeIdsMatch = (left: string | null | undefined, right: string | null | undefined) => {
-  const normalizedLeft = normalizeOhlqId(left);
-  const normalizedRight = normalizeOhlqId(right);
-  if (!normalizedLeft || !normalizedRight) return false;
-  if (normalizedLeft === normalizedRight) return true;
-
-  const leftIdentity = getOhlqLicenseeIdentity(left);
-  const rightIdentity = getOhlqLicenseeIdentity(right);
-  if (!leftIdentity || !rightIdentity || leftIdentity.family !== rightIdentity.family) return false;
-
-  return (
-    leftIdentity.location === null ||
-    rightIdentity.location === null ||
-    leftIdentity.location === rightIdentity.location
-  );
+  const [key] = getSalesPermitKeys(left);
+  return Boolean(key && key === getSalesPermitKeys(right)[0]);
 };
 
-const licenseeIdsIdentifySameLocation = (
-  left: string | null | undefined,
-  right: string | null | undefined,
-) => {
-  const normalizedLeft = normalizeOhlqId(left);
-  const normalizedRight = normalizeOhlqId(right);
-  if (!normalizedLeft || !normalizedRight) return false;
-  if (normalizedLeft === normalizedRight) return true;
+const savedPermits = (account: OhlqWholesaleLookupAccount) => [
+  account.licenseeId,
+  ...(account.licenseeIds ?? []).map(value => typeof value === 'string' ? value : value?.licenseeId),
+].map(normalizeOhlqId).filter((id): id is string => Boolean(id));
 
-  const leftIdentity = getOhlqLicenseeIdentity(left);
-  const rightIdentity = getOhlqLicenseeIdentity(right);
-  return Boolean(
-    leftIdentity &&
-      rightIdentity &&
-      leftIdentity.family === rightIdentity.family &&
-      leftIdentity.location === rightIdentity.location,
-  );
-};
+type PurchaseAccount = OhlqWholesaleLookupAccount & { id: string };
+type DirectoryPermit = AddressIdentity & { licenseeId: string | null };
+const addressSelect = { address: true, city: true, state: true, zip: true } as const;
+export const salesIdentitySelect = {
+  id: true, licenseeId: true, licenseeIds: { select: { licenseeId: true } }, ...addressSelect,
+} as const;
+
+// Never use the directory's fuzzy street-number matching for sales. Keep every
+// street, route and unit number and require an independent locality match.
+function sameSalesAddress(left: AddressIdentity, right: AddressIdentity) {
+  const street = normalizeOhlqAddressPart(left.address);
+  if (!street || street !== normalizeOhlqAddressPart(right.address)) return false;
+  const state = (value: string | null | undefined) => normalizeOhlqAddressPart(value) ?? 'OH';
+  if (state(left.state) !== state(right.state)) return false;
+  const a = normalizeZip(left.zip), b = normalizeZip(right.zip);
+  if (a?.length === 5 && b?.length === 5) return a === b;
+  const city = (value: AddressIdentity) =>
+    normalizeOhlqAddressPart(normalizeOhioWholesaleCity(value.city ?? null, value.state ?? 'OH'));
+  return Boolean(city(left) && city(left) === city(right));
+}
+
+const permitBase = (key: string) => key.match(/^(\d+)(?:-\d+)?$/)?.[1];
+
+export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(accounts: T[], directory: DirectoryPermit[] = []) {
+  const owners = new Map<string, T | null>();
+  for (const account of accounts) {
+    for (const key of savedPermits(account).flatMap(getSalesPermitKeys)) {
+      const owner = owners.get(key);
+      // Ambiguous ownership stays unresolved regardless of input order.
+      owners.set(key, owner === undefined || owner?.id === account.id ? account : null);
+    }
+  }
+  if (!directory.length) return owners;
+
+  // An explicit permit (including a disputed one) always takes precedence.
+  // A suffix variation needs the sales permit's own independent address.
+  const families = new Map<string, Set<T>>();
+  for (const account of accounts) {
+    if (!account.address) continue;
+    for (const key of savedPermits(account).flatMap(getSalesPermitKeys)) {
+      const base = permitBase(key);
+      if (!base || owners.get(key)?.id !== account.id) continue;
+      if (!families.has(base)) families.set(base, new Set());
+      families.get(base)!.add(account);
+    }
+  }
+  const confirmed = new Map<string, T | null>();
+  for (const record of directory) {
+    const [key] = getSalesPermitKeys(record.licenseeId);
+    if (!key || owners.has(key)) continue;
+    const base = permitBase(key);
+    if (!base) continue;
+    const family = families.get(base);
+    if (!family) continue;
+    const matches = [...family].filter(account => sameSalesAddress(account, record));
+    const previous = confirmed.get(key);
+    const single = matches.length === 1 ? matches[0] : null;
+    confirmed.set(key, previous === undefined || previous?.id === single?.id ? single : null);
+  }
+  for (const [key, account] of confirmed) if (account) owners.set(key, account);
+  return owners;
+}
+
+export async function loadSalesPermitOwnerMap<T extends PurchaseAccount>(
+  db: Prisma.TransactionClient, accounts: T[], permits?: string[],
+) {
+  const direct = buildSalesPermitOwnerMap(accounts);
+  if (!accounts.some(a => a.address)) return direct;
+  const families = new Set(accounts.filter(a => a.address)
+    .flatMap(a => savedPermits(a).flatMap(getSalesPermitKeys)).map(permitBase).filter(Boolean));
+  if (!families.size) return direct;
+  const needed = permits && [...new Set(permits.flatMap(getSalesPermitKeys)
+    .filter(key => !direct.has(key)).map(permitBase)
+    .filter((base): base is string => Boolean(base && families.has(base))))];
+  if (needed && !needed.length) return direct;
+
+  // Account pages and small imports query by permit only. For statewide
+  // batches, read the public directory once instead of thousands of ORs.
+  const directory = await db.account.findMany({
+    where: {
+      type: 'BAR_RESTAURANT',
+      ...(needed && needed.length <= 80
+        ? { OR: needed.map(token => ({ licenseeId: { contains: token } })) }
+        : { licenseeId: { not: null } }),
+    },
+    select: { licenseeId: true, ...addressSelect },
+  });
+  return buildSalesPermitOwnerMap(accounts, directory);
+}
+
+export async function findPurchaseOwners(db: Prisma.TransactionClient, permits: string[], searchPermits = permits) {
+  if (!permits.length) return new Map<string, { id: string } | null>();
+  const tokens = [...new Set(searchPermits.flatMap(getSalesPermitSearchTokens))];
+  if (!tokens.length) return new Map<string, { id: string } | null>();
+  const accounts = await db.wholesaleAccount.findMany({
+    where: {
+      mergedIntoId: null,
+      OR: tokens.flatMap(token => {
+        const licenseeId = { contains: token, mode: 'insensitive' as const };
+        return [{ licenseeId }, { licenseeIds: { some: { licenseeId } } }];
+      }),
+    },
+    select: salesIdentitySelect,
+  });
+  return loadSalesPermitOwnerMap(db, accounts, permits);
+}
+
+export function resolveOhlqWholesaleSalesLookup(account: OhlqWholesaleLookupAccount): OhlqWholesaleSalesLookup {
+  const ids = savedPermits(account);
+  return {
+    licenseeMatchKeys: new Set(ids.flatMap(getSalesPermitKeys)),
+    permitNumbers: new Set(ids),
+    primaryLicenseeId: ids[0] ?? null,
+  };
+}
 
 export const salesPermitMatchesLookup = (
   permitNumber: string | null | undefined,
   lookup: OhlqWholesaleSalesLookup,
-) => {
-  const normalizedPermitNumber = normalizeOhlqId(permitNumber);
-
-  if (normalizedPermitNumber && lookup.permitNumbers.has(normalizedPermitNumber)) return true;
-  return Array.from(lookup.permitNumbers).some((lookupPermitNumber) =>
-    licenseeIdsMatch(permitNumber, lookupPermitNumber),
-  );
-};
-
-const addLicenseeIdToLookup = (lookup: OhlqWholesaleSalesLookup, value: string | null | undefined) => {
-  const normalized = normalizeOhlqId(value);
-  if (normalized) lookup.permitNumbers.add(normalized);
-  getOhlqLicenseeMatchKeys(value).forEach((key) => lookup.licenseeMatchKeys.add(key));
-};
-
-const getLookupAccountLicenseeIds = (account: OhlqWholesaleLookupAccount) => {
-  const ids = [
-    account.licenseeId,
-    ...(account.licenseeIds ?? []).map((value) => (typeof value === 'string' ? value : value?.licenseeId)),
-  ]
-    .map(normalizeOhlqId)
-    .filter(Boolean) as string[];
-
-  return Array.from(new Set(ids));
-};
-
-const getOfficialAccountCandidates = async ({
-  account,
-  db,
-}: {
-  account: OhlqWholesaleLookupAccount;
-  db: PrismaClient;
-}) => {
-  const ors: Prisma.AccountWhereInput[] = [];
-  const normalizedLicenseeIds = getLookupAccountLicenseeIds(account);
-  const streetNumbers = getAddressStreetNumbers(account.address);
-  const zip = normalizeZip(account.zip);
-  const city = normalizeOhlqAddressPart(account.city);
-
-  if (account.officialAccountId) {
-    ors.push({ id: account.officialAccountId });
-  }
-
-  normalizedLicenseeIds.forEach((licenseeId) => {
-    ors.push({ licenseeId: { equals: licenseeId, mode: 'insensitive' } });
-  });
-
-  streetNumbers.forEach((streetNumber) => {
-    ors.push({
-      address: { contains: streetNumber, mode: 'insensitive' },
-      ...(zip
-        ? { zip: { startsWith: zip } }
-        : city
-          ? { city: { equals: city, mode: 'insensitive' } }
-          : {}),
-    });
-  });
-
-  if (ors.length === 0) return [] satisfies OfficialAccountCandidate[];
-
-  return db.account.findMany({
-    where: {
-      type: AccountType.BAR_RESTAURANT,
-      OR: ors,
-    },
-    select: {
-      address: true,
-      city: true,
-      id: true,
-      licenseeId: true,
-      state: true,
-      zip: true,
-    },
-    take: 250,
-  });
-};
-
-export async function resolveOhlqWholesaleSalesLookup({
-  account,
-  db,
-}: {
-  account: OhlqWholesaleLookupAccount;
-  db: PrismaClient;
-}) {
-  const accountLicenseeIds = getLookupAccountLicenseeIds(account);
-  const lookup: OhlqWholesaleSalesLookup = {
-    licenseeMatchKeys: new Set(),
-    permitNumbers: new Set(),
-    primaryLicenseeId: accountLicenseeIds[0] ?? null,
-  };
-
-  accountLicenseeIds.forEach((licenseeId) => addLicenseeIdToLookup(lookup, licenseeId));
-
-  const officialCandidates = await getOfficialAccountCandidates({ account, db });
-  const addressMatchedCandidates = officialCandidates.filter((candidate) => areOhlqAddressesSame(account, candidate));
-  const shouldUseAddressAliases =
-    addressMatchedCandidates.length > 0 && addressMatchedCandidates.length <= maximumAddressAliasCandidates;
-
-  officialCandidates.forEach((candidate) => {
-    const candidateMatchesLicensee = accountLicenseeIds.some((licenseeId) =>
-      licenseeIdsIdentifySameLocation(candidate.licenseeId, licenseeId),
-    );
-
-    if (
-      candidate.id === account.officialAccountId ||
-      candidateMatchesLicensee ||
-      (shouldUseAddressAliases && areOhlqAddressesSame(account, candidate))
-    ) {
-      addLicenseeIdToLookup(lookup, candidate.licenseeId);
-    }
-  });
-
-  return lookup;
-}
+) => getSalesPermitKeys(permitNumber).some(key => lookup.licenseeMatchKeys.has(key));
 
 export function buildPermitNumberSearchConditions(lookup: OhlqWholesaleSalesLookup) {
-  const conditions: Prisma.OhlqAnnualSalesByWholesaleRowWhereInput[] = [
-    ...Array.from(lookup.permitNumbers).map((permitNumber) => ({
-      permitNumber: { equals: permitNumber, mode: 'insensitive' as const },
-    })),
-    ...Array.from(lookup.licenseeMatchKeys)
-      .filter((key) => key.length >= minimumStemSearchLength)
-      .map((key) => ({
-        permitNumber: { contains: key, mode: 'insensitive' as const },
-      })),
-  ];
-
-  const seen = new Set<string>();
-  return conditions.filter((condition) => {
-    const filter = condition.permitNumber;
-    const key =
-      typeof filter === 'object' && filter && 'equals' in filter
-        ? `equals:${filter.equals}`
-        : typeof filter === 'object' && filter && 'contains' in filter
-          ? `contains:${filter.contains}`
-          : JSON.stringify(condition);
-
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const tokens = new Set([...lookup.permitNumbers].flatMap(getSalesPermitSearchTokens));
+  return [...tokens].map(token => ({
+    permitNumber: { contains: token, mode: 'insensitive' },
+  })) satisfies Prisma.OhlqAnnualSalesByWholesaleRowWhereInput[];
 }
