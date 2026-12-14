@@ -95,7 +95,71 @@ describe('syncWholesaleAccountEchoPurchaseState', () => {
     assert.equal(result.updatedAccounts, 0);
   });
 
-  it('allows a different suffix only with independent confirmation of the reported permit at the same address', async () => {
+  it('assigns the default -1 report to a unique bare permit or saved bare alias without directory or address evidence', async () => {
+    const updates: Array<[string, number]> = [];
+    const db = {
+      account: { findMany: async () => [] },
+      ohlqBrandMasterItem: { findMany: async () => [] },
+      wholesaleAccount: {
+        findMany: async () => [
+          { id: 'primary', licenseeId: '72045', licenseeIds: [], address: '123 Main St', city: 'Columbus', state: 'OH', zip: '43215' },
+          { id: 'alias', licenseeId: 'MANUAL-LOCAL', licenseeIds: [{ licenseeId: '00987654' }], address: null },
+        ],
+        updateMany: async ({ where, data }: { where: { id: string }; data: { ohlqLastEchoPurchaseBottles: number } }) => {
+          updates.push([where.id, data.ohlqLastEchoPurchaseBottles]);
+          return { count: 1 };
+        },
+      },
+    } as unknown as PrismaClient;
+
+    const result = await syncWholesaleAccountEchoPurchaseState({
+      db,
+      rows: [
+        purchaseRow({ permitNumber: '00072045-1', wholesaleBottlesSold: 5 }),
+        purchaseRow({ permitNumber: '987654-0001', wholesaleBottlesSold: 3 }),
+        purchaseRow({ permitNumber: '00072045-2', wholesaleBottlesSold: 30 }),
+        purchaseRow({ permitNumber: '987654-1-1', wholesaleBottlesSold: 40 }),
+      ],
+    });
+
+    assert.equal(result.matchedPermitNumbers, 2);
+    assert.deepEqual(result.unmatchedPermitNumbers, ['00072045-2', '987654-1-1']);
+    assert.equal(result.updatedAccounts, 2);
+    assert.deepEqual(updates, [['primary', 5], ['alias', 3]]);
+  });
+
+  it('does not infer a default purchase across a conflicting directory address, sibling locations or ambiguous bare owners', async () => {
+    const location = { address: '100 Main St', city: 'Columbus', state: 'OH', zip: '43215' };
+    const db = {
+      account: {
+        findMany: async () => [
+          { ...location, licenseeId: '72045' },
+          { ...location, licenseeId: '72045-0001', address: '200 Main St' },
+        ],
+      },
+      ohlqBrandMasterItem: { findMany: async () => [] },
+      wholesaleAccount: {
+        findMany: async () => [
+          { ...location, id: 'silos', name: 'The Silos', licenseeId: '72045', licenseeIds: [] },
+          { ...location, id: 'sibling', licenseeId: '9812345-2', licenseeIds: [] },
+          { ...location, id: 'one', licenseeId: '8675309', licenseeIds: [] },
+          { ...location, id: 'two', licenseeId: 'MANUAL-SECOND', licenseeIds: [{ licenseeId: '08675309' }] },
+        ],
+        updateMany: async () => assert.fail('conflicting permit evidence cannot update purchase state'),
+      },
+    } as unknown as PrismaClient;
+
+    const result = await syncWholesaleAccountEchoPurchaseState({
+      db,
+      rows: [purchaseRow(), purchaseRow({ permitNumber: '09812345-1' }), purchaseRow({ permitNumber: '08675309-1' })],
+    });
+
+    assert.equal(result.matchedPermitNumbers, 0);
+    assert.deepEqual(result.unmatchedPermitNumbers, ['00072045-1', '08675309-1', '09812345-1']);
+    assert.equal(result.updatedAccounts, 0);
+  });
+
+  it('allows a non-default suffix only with independent confirmation of the reported permit at the same address', async () => {
     const location = { address: '1765 W 3RD AVE', city: 'COLUMBUS', state: 'OH', zip: '43212' };
     const updates: Array<[string, number]> = [];
     const db = {
@@ -157,6 +221,7 @@ describe('syncWholesaleAccountEchoPurchaseState', () => {
   it('rejects ambiguous owners and unconfirmed suffixes without losing exact addressless matches', async () => {
     const updates: Array<[string, number]> = [];
     const db = {
+      account: { findMany: async () => [] },
       ohlqBrandMasterItem: { findMany: async () => [] },
       wholesaleAccount: {
         findMany: async () => [

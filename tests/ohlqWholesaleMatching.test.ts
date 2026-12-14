@@ -6,6 +6,7 @@ import {
   getSalesPermitKeys,
   getOhlqLicenseeMatchKeys,
   licenseeIdsMatch,
+  loadSalesPermitOwnerMap,
   normalizeOhlqLicenseeMatchKey,
   resolveOhlqWholesaleSalesLookup,
   salesPermitMatchesLookup,
@@ -107,6 +108,41 @@ describe('OHLQ wholesale licensee matching', () => {
     assert.deepEqual([...owners].map(([key, owner]) => [key, owner?.id]), [
       ['12345', 'one'], ['12345-2', 'two'], ['12345-1', 'one'],
     ]);
+  });
+
+  it('infers only the first reported location for a unique bare number after checking the directory', async () => {
+    const fort = { id: 'fort', licenseeId: '2821141', licenseeIds: ['02821141', '99999'], address: '127 N Sandusky Ave', zip: '43351' };
+    const [first] = getSalesPermitKeys('02821141-1');
+    assert.equal(buildSalesPermitOwnerMap([fort]).has(first), false);
+    assert.equal(buildSalesPermitOwnerMap([fort], []).get(first)?.id, fort.id);
+    const db = { account: { findMany: async () => [
+      { licenseeId: '2821141', address: '127 North Sandusky Avenue', zip: '43351-1234' },
+      { licenseeId: '2821141 TRFO', address: '206 South Vance St', zip: '43316' },
+    ] } } as unknown as Parameters<typeof loadSalesPermitOwnerMap>[0];
+    const owners = await loadSalesPermitOwnerMap(db, [fort], ['02821141-1']);
+    assert.equal(owners.get(first)?.id, fort.id);
+    for (const key of ['2821141-2', '2821141-1-1', '99999-1']) assert.equal(owners.has(key), false);
+    for (const licenseeId of ['02821141', '2821141-2', '02821141-01-1']) {
+      const sibling = { id: 'other', licenseeId: null, licenseeIds: [licenseeId] };
+      assert.equal(buildSalesPermitOwnerMap([sibling, fort], []).get(first), undefined);
+    }
+    const exact = { id: 'exact', licenseeId: '02821141-0001' };
+    assert.equal(buildSalesPermitOwnerMap([fort, exact], []).get(first)?.id, exact.id);
+    assert.equal(buildSalesPermitOwnerMap([fort, exact, { ...exact, id: 'other' }], []).get(first), null);
+    assert.equal(buildSalesPermitOwnerMap([exact], []).has('2821141'), false);
+  });
+
+  it('checks known address parts and conflicting directory rows even without a complete saved address', () => {
+    const account = { id: 'silos', licenseeId: '1998001' };
+    const dayton = { licenseeId: '1998001', address: '810 E 1st St', city: 'Dayton', zip: '45402' };
+    const other = { licenseeId: '01998001-1', address: '4563 Roosevelt Blvd Unit 6', city: 'Middletown', zip: '45044' };
+    for (const rows of [[dayton, other], [other, dayton]]) {
+      assert.equal(buildSalesPermitOwnerMap([account], rows).has('1998001-1'), false);
+    }
+    for (const conflict of [{ city: 'Dayton' }, { zip: '45402' }, { address: '4563 Roosevelt Blvd Unit 7' }]) {
+      assert.equal(buildSalesPermitOwnerMap([{ ...account, ...conflict }], [other]).has('1998001-1'), false);
+    }
+    assert.equal(buildSalesPermitOwnerMap([{ ...account, city: 'Dayton' }], [dayton]).get('1998001-1')?.id, account.id);
   });
 
   it('never picks a winner when accounts claim the same normalized permit', () => {

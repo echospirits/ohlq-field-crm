@@ -1,5 +1,9 @@
 # Unreleased
 
+## First-location wholesale permits — December 14, 2026
+
+A report ending in `-1` can now match a saved bare permit or alias when only one account claims the numeric base and no known address conflicts. Leading zeros are ignored. Explicit permit matches still take priority. Other suffix changes still require confirmation at the same premises. The 30-day window and product filters are unchanged. No migration, historical rewrite, configuration or dependency change. See the [0.15.30 release notes](0.15.30.md).
+
 ## Wholesale purchase attribution — December 14, 2026
 
 Purchases now match a unique full permit or a saved permit alias. A different numeric suffix requires the same permit base and a matching street address and locality from the directory entry for the reported permit. Sharing a street, ZIP code, address or official account link alone never credits a sale. Unresolved permits remain unattributed. The inclusive 30-day window and organization product filters are unchanged. This applies to live reads and new purchase processing. Existing ledger history and cached snapshots are not rewritten. No schema, dependency, environment or feature flag change. See the [0.15.29 release notes](0.15.29.md).
