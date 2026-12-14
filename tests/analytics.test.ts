@@ -187,3 +187,37 @@ test('Ohio analytics accepts explicit permits or address-confirmed suffixes and 
   assert.equal(summary.quantity, 15);
   assert.equal(summary.groupCounts.purchasing, 2);
 });
+
+test('Ohio analytics checks competing permit owners before filtering accounts to OH', async () => {
+  const reportDate = new Date('2026-09-02');
+  const rows = ['02821141-1', '01234567-1', '01234567-2', '07654321'].map(permitNumber => ({
+    permitNumber, reportDate, brand: 'A', _sum: { wholesaleBottlesSold: 1 },
+  }));
+  const empty = { findMany: async () => [] };
+  const db = {
+    $queryRaw: async () => [{ reportDate }],
+    ohlqAnnualSalesByWholesaleRow: { groupBy: async () => rows },
+    loggedVisit: empty, worklistItem: empty, salesOpportunity: empty, account: empty,
+    wholesaleAccount: { findMany: async ({ where, select }: { where: Record<string, unknown>; select: { licenseeId?: boolean } }) => {
+      if (select.licenseeId) {
+        assert.deepEqual(where, { mergedIntoId: null, OR: [{ state: { in: ['OH', 'Ohio'], mode: 'insensitive' } }, { state: null }, { state: '' }] });
+        return [
+          { id: 'solo', state: 'OH', licenseeId: '2821141' },
+          { id: 'shared', state: 'OH', licenseeId: '1234567' },
+          { id: 'sibling', state: null, licenseeId: null, licenseeIds: [{ licenseeId: '1234567-02' }] },
+          { id: 'other', state: 'Ohio', licenseeId: '7654321' },
+        ];
+      }
+      assert.deepEqual(where, { id: { in: ['solo'] }, state: 'OH', mergedIntoId: null });
+      return [{ id: 'solo', name: 'Solo', city: null }];
+    } },
+  } as unknown as AnalyticsDb;
+  const f = filters({ channel: 'wholesale', start: '2026-09-02', end: '2026-09-02' });
+  const data = await ohioAdapter.load(db, 'org-a', [fixture().products[0]], f);
+  assert.deepEqual(data.sales.map(row => row.account), [
+    'OH:wholesale:solo', 'OH:wholesale:unmatched:01234567-1', 'OH:wholesale:unmatched:01234567-2', 'OH:wholesale:unmatched:07654321',
+  ]);
+  const summary = summarize(data, f);
+  assert.equal(summary.quantity, 4);
+  assert.equal(summary.groupCounts.purchasing, 1);
+});

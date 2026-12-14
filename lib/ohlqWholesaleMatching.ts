@@ -156,7 +156,21 @@ function sameSalesAddress(left: AddressIdentity, right: AddressIdentity) {
 
 const permitBase = (key: string) => key.match(/^(\d+)(?:-\d+)?$/)?.[1];
 
-export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(accounts: T[], directory: DirectoryPermit[] = []) {
+// Missing fields are unknown. Keep the known parts from each directory row so
+// contradictory locations still block inference when the saved address is blank.
+function salesAddressParts(value: AddressIdentity) {
+  const zip = normalizeZip(value.zip);
+  return [
+    normalizeOhlqAddressPart(value.address),
+    normalizeOhlqAddressPart(normalizeOhioWholesaleCity(value.city ?? null, value.state ?? 'OH')),
+    normalizeOhlqAddressPart(value.state),
+    zip?.length === 5 ? zip : null,
+  ];
+}
+
+export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(
+  accounts: T[], directory?: DirectoryPermit[], checkedBases?: ReadonlySet<string>,
+) {
   const owners = new Map<string, T | null>();
   for (const account of accounts) {
     for (const key of savedPermits(account).flatMap(getSalesPermitKeys)) {
@@ -165,10 +179,24 @@ export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(accounts: T[
       owners.set(key, owner === undefined || owner?.id === account.id ? account : null);
     }
   }
-  if (!directory.length) return owners;
+  // Without a directory lookup we only know about explicit permits.
+  if (!directory) return owners;
+
+  // Only a unique saved bare number can stand in for the first location.
+  // Count every claimant, including addressless accounts and nested locations.
+  const firstLocations = new Map<string, { account: T; parts: ReturnType<typeof salesAddressParts> }>();
+  for (const [key, account] of owners) {
+    if (!account || !/^\d+$/.test(key) || owners.has(`${key}-1`)) continue;
+    if (checkedBases && !checkedBases.has(key)) continue;
+    firstLocations.set(key, { account, parts: salesAddressParts(account) });
+  }
+  for (const [key, account] of owners) {
+    const base = key.match(/^(\d+)(?:-\d+)+$/)?.[1];
+    if (base && firstLocations.get(base)?.account.id !== account?.id) firstLocations.delete(base);
+  }
 
   // An explicit permit (including a disputed one) always takes precedence.
-  // A suffix variation needs the sales permit's own independent address.
+  // Other suffix variations need the sales permit's own independent address.
   const families = new Map<string, Set<T>>();
   for (const account of accounts) {
     if (!account.address) continue;
@@ -182,9 +210,21 @@ export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(accounts: T[
   const confirmed = new Map<string, T | null>();
   for (const record of directory) {
     const [key] = getSalesPermitKeys(record.licenseeId);
-    if (!key || owners.has(key)) continue;
-    const base = permitBase(key);
-    if (!base) continue;
+    if (!key) continue;
+    const base = key.match(/^(\d+)(?:-\d+)*$/)?.[1];
+    if (!base || (checkedBases && !checkedBases.has(base))) continue;
+    const candidate = firstLocations.get(base);
+    if (candidate) {
+      for (const [index, value] of salesAddressParts(record).entries()) {
+        if (!value) continue;
+        if (candidate.parts[index] && candidate.parts[index] !== value) {
+          firstLocations.delete(base);
+          break;
+        }
+        candidate.parts[index] = value;
+      }
+    }
+    if (owners.has(key) || !permitBase(key)) continue;
     const family = families.get(base);
     if (!family) continue;
     const matches = [...family].filter(account => sameSalesAddress(account, record));
@@ -193,6 +233,7 @@ export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(accounts: T[
     confirmed.set(key, previous === undefined || previous?.id === single?.id ? single : null);
   }
   for (const [key, account] of confirmed) if (account) owners.set(key, account);
+  for (const [base, { account }] of firstLocations) owners.set(`${base}-1`, account);
   return owners;
 }
 
@@ -200,9 +241,7 @@ export async function loadSalesPermitOwnerMap<T extends PurchaseAccount>(
   db: Prisma.TransactionClient, accounts: T[], permits?: string[],
 ) {
   const direct = buildSalesPermitOwnerMap(accounts);
-  if (!accounts.some(a => a.address)) return direct;
-  const families = new Set(accounts.filter(a => a.address)
-    .flatMap(a => savedPermits(a).flatMap(getSalesPermitKeys)).map(permitBase).filter(Boolean));
+  const families = new Set([...direct.keys()].map(permitBase).filter(Boolean));
   if (!families.size) return direct;
   const needed = permits && [...new Set(permits.flatMap(getSalesPermitKeys)
     .filter(key => !direct.has(key)).map(permitBase)
@@ -220,7 +259,7 @@ export async function loadSalesPermitOwnerMap<T extends PurchaseAccount>(
     },
     select: { licenseeId: true, ...addressSelect },
   });
-  return buildSalesPermitOwnerMap(accounts, directory);
+  return buildSalesPermitOwnerMap(accounts, directory, needed && new Set(needed));
 }
 
 export async function findPurchaseOwners(db: Prisma.TransactionClient, permits: string[], searchPermits = permits) {

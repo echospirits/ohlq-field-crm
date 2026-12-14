@@ -47,15 +47,19 @@ export const ohioAdapter: MarketAdapter = {
       db.salesOpportunity.findMany({ where: { organizationId, OR: [{ status: { in: ['OPEN', 'ACTIONED', 'SNOOZED'] } }, { createdAt: activityBounds }, { resolvedAt: activityBounds }, { convertedAt: activityBounds }] }, select: { id: true, wholesaleAccountId: true, status: true, createdAt: true, resolvedAt: true, convertedAt: true } }),
     ]);
     const permitMap = new Map<string, string>();
-    // Resolve all permits in one batch, using the public Ohio directory.
+    // Use the same candidate pool as daily purchase events. A missing or
+    // differently formatted state must not hide a competing permit owner.
     if (wholesale.length) {
-      const identities = await db.wholesaleAccount.findMany({ where: { mergedIntoId: null, state: 'OH' }, select: salesIdentitySelect });
+      const identities = await db.wholesaleAccount.findMany({
+        where: { mergedIntoId: null, OR: [{ state: { in: ['OH', 'Ohio'], mode: 'insensitive' } }, { state: null }, { state: '' }] },
+        select: salesIdentitySelect,
+      });
       const permits = [...new Set(wholesale.map(row => row.permitNumber))];
       const owners = await loadSalesPermitOwnerMap(db, identities, permits);
       for (const permit of permits) {
         const [key] = getSalesPermitKeys(permit);
         const owner = key && owners.get(key);
-        if (owner) permitMap.set(permit, owner.id);
+        if (owner && owner.state === 'OH') permitMap.set(permit, owner.id);
       }
     }
     const agencyNumbers = [...new Set(retail.map(r => r.agencyId))];
