@@ -1,5 +1,9 @@
 # Unreleased
 
+## Spirits calculators — released 0.16.0, December 14, 2026
+
+Production → Calculators adds eleven tools for proofing, gauging, conversion, blending, fermentation and bottling. See the [0.16.0 release notes](0.16.0.md) and [operator guide](../spirits-calculators.md). No migration, data changes, configuration or dependency changes.
+
 ## Transient wholesale directory entries — December 14, 2026
 
 Neat now ignores OHLQ directory rows marked “transient” in the name or ownership field when checking a buyer’s address. A seller’s address can no longer block a valid permit match or confirm an unrelated location. The sales remain eligible for both tracked and all-spirits totals. Exact saved permits, the unique first-location rule, higher-suffix checks and the 30-day window are unchanged. No migration, historical rewrite, configuration or dependency change. See the [0.15.31 release notes](0.15.31.md).
