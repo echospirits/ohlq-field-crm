@@ -60,6 +60,20 @@ it('peer evidence excludes the account itself and unrelated tenant products', ()
   assert.equal(compareWithBuyers('outside', [purchase()], rum, baskets).score, 5);
   assert.equal(compareWithBuyers('outside', [purchase()], { ...rum, itemCode: 'other-premium' }, baskets).buyers, 0);
 });
+it('daily capture separates sibling locations and credits only registered full permits', () => {
+  const identities = [
+    { id: 'first', licenseeId: '3453100-0001', licenseeIds: [{ licenseeId: '03453100-1' }, { licenseeId: '3453100-3' }] },
+    { id: 'second', licenseeId: '03453100-2', licenseeIds: [] },
+  ];
+  const rows = ['03453100-1', '3453100-2', '03453100-3', '3453100', '03453100-4'].map((permitNumber, i) => ({
+    reportDate: new Date('2026-09-02'), permitNumber, agencyId: '30725', vendor: 'V', brand: 'A', wholesaleBottlesSold: i + 1,
+  }));
+  const events = buildDailyPurchaseEvents(rows, identities, [], getTenantConfig());
+  assert.deepEqual(events.map(event => [event.wholesaleAccountId, event.bottles]), [
+    ['first', 1], ['second', 2], ['first', 3],
+  ]);
+  assert.deepEqual(buildDailyPurchaseEvents(rows.slice(3), identities.slice(0, 1), [], getTenantConfig()), []);
+});
 it('daily capture retains consecutive equal purchases and classifies by tenant', () => {
   const config = getTenantConfig({ NODE_ENV: 'test', TENANT_ID: 'tenant-a', TENANT_PRODUCT_FILTER_MODE: 'item-list', TENANT_ITEM_CODES: 'A' });
   const rows = [1,2].map(day => ({ reportDate: new Date(`2026-08-0${day}T00:00:00Z`), permitNumber: '2485275', agencyId: '1', vendor: 'V', brand: 'A', wholesaleBottlesSold: 12 }));

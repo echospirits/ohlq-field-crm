@@ -62,6 +62,49 @@ describe('OHLQ Echo item filtering', () => {
 });
 
 describe('getWholesaleRecentPurchases', () => {
+  it('keeps both lists on linked permits and the inclusive 30 report dates', async () => {
+    const end = new Date('2026-12-13');
+    const rows = [
+      ['2026-11-13', '04739215-1', 101, ECHO_VENDOR_ID],
+      ['2026-11-14', '04739215-1', 20, ECHO_VENDOR_ID],
+      ['2026-12-13', '04739215-1', 75, 'OTHER'],
+      ['2026-12-12', '04739215-2', 40, ECHO_VENDOR_ID],
+      ['2026-12-12', '04739215-1-1', 21, ECHO_VENDOR_ID],
+      ['2026-12-12', '01162963-1', 505, 'OTHER'],
+      ['2026-12-12', '03453100-1', 337, 'OTHER'],
+      ['2026-12-12', '05983793-1', 18, 'OTHER'],
+      ['2026-12-14', '04739215-1', 21, 'OTHER'],
+    ].map(([date, permitNumber, wholesaleBottlesSold, vendor]) => ({
+      reportDate: new Date(String(date)), agencyId: '30725', brand: vendor === ECHO_VENDOR_ID ? '5656L' : 'OTHER',
+      permitNumber, wholesaleBottlesSold, vendor,
+    }));
+    const db = {
+      account: { findMany: async () => [
+        { licenseeId: '4739215-2', address: '1715 W 3rd Ave', zip: '43212' },
+        { licenseeId: '01162963-1', address: '1765 W 3rd Ave', zip: '43212' },
+      ] },
+      wholesaleAccount: { findMany: async () => [
+        { id: 'knotty', licenseeId: '04739215-1', licenseeIds: [{ licenseeId: '4739215' }], address: '1765 W 3rd Ave', zip: '43212' },
+        { id: 'diner', licenseeId: '05983793-1', address: '1715 W 3rd Ave', zip: '43212' },
+      ] },
+      ohlqAnnualSalesByWholesaleRow: {
+        findFirst: async () => ({ reportDate: end }),
+        findMany: async ({ where }: { where: { reportDate: { gte: Date; lte: Date } } }) =>
+          rows.filter(r => r.reportDate >= where.reportDate.gte && r.reportDate <= where.reportDate.lte),
+      },
+      ohlqBrandMasterItem: { findMany: async () => [] },
+    } as unknown as PrismaClient;
+    const result = await getWholesaleRecentPurchases({ db, config: getTenantConfig(),
+      account: { id: 'knotty', licenseeId: '04739215-1', licenseeIds: ['4739215'], address: '1765 W 3rd Ave', zip: '43212' } });
+    assert.deepEqual([result.startDate, result.endDate], ['2026-11-14', '2026-12-13']);
+    assert.deepEqual([result.all.totalBottlesSold, result.tracked.totalBottlesSold], [95, 20]);
+    assert.deepEqual([result.all.count, result.tracked.count], [2, 1]);
+    const unlinked = await getWholesaleRecentPurchases({ db, config: getTenantConfig(),
+      account: { officialAccountId: 'official', address: '1765 W 3rd Ave', zip: '43212' } });
+    assert.equal(unlinked.licenseeId, null);
+    assert.equal(unlinked.all.purchaseLineCount, 0);
+  });
+
   it('returns every aggregated item in bottle-descending, name-ascending, stable code order', async () => {
     const rows = Array.from({ length: 277 }, (_, index) => ({
       agencyId: '10101', brand: `ITEM${String(index).padStart(3, '0')}`,
@@ -82,7 +125,7 @@ describe('getWholesaleRecentPurchases', () => {
         wholesalePrice: [new Prisma.Decimal('12.49'), new Prisma.Decimal('17.25'), new Prisma.Decimal(0)][index] ?? null,
       })) },
     } as unknown as PrismaClient;
-    const result = await getWholesaleRecentPurchases({ licenseeId: '72045', config: getTenantConfig(), db });
+    const result = await getWholesaleRecentPurchases({ licenseeId: '72045-01', config: getTenantConfig(), db });
     for (const list of [result.all, result.tracked]) {
       assert.equal(list.count, 277);
       assert.equal(list.items.length, 277);
@@ -96,7 +139,7 @@ describe('getWholesaleRecentPurchases', () => {
     }
   });
 
-  it('matches permit suffix variants and aggregates purchases by item name', async () => {
+  it('matches explicitly linked permits and aggregates purchases by item name', async () => {
     const whereClauses: unknown[] = [];
     const db = {
       account: {
@@ -151,7 +194,7 @@ describe('getWholesaleRecentPurchases', () => {
     } as unknown as PrismaClient;
 
     const result = await getWholesaleRecentPurchases({
-      account: { licenseeId: '72045' },
+      account: { licenseeId: '72045', licenseeIds: ['72045-1', '72045-2'] },
       config: getTenantConfig(),
       db,
       licenseeId: '72045',
@@ -171,7 +214,7 @@ describe('getWholesaleRecentPurchases', () => {
     assert.equal(result.productLabel, 'Echo');
 
     const otherTenantResult = await getWholesaleRecentPurchases({
-      account: { licenseeId: '72045' },
+      account: { licenseeId: '72045', licenseeIds: ['72045-1', '72045-2'] },
       config: otherTenantConfig,
       db,
     });
@@ -253,10 +296,18 @@ describe('getAgencyRecentItemSales', () => {
 });
 
 describe('summarizeLinkedWholesaleAccountSales', () => {
+  it('never credits a sibling or chooses an owner for a shared full permit', () => {
+    const result = summarizeLinkedWholesaleAccountSales({
+      accounts: [{ id: 'one', licenseeId: '7-1' }, { id: 'two', licenseeId: '07-01' }, { id: 'three', licenseeId: '7' }],
+      rows: ['7-1', '7-2'].map(permitNumber => ({ brand: '2847B', permitNumber, vendor: ECHO_VENDOR_ID, wholesaleBottlesSold: 1 })),
+    });
+    assert.deepEqual([...result.values()].map(r => r.allBottles), [0, 0, 0]);
+  });
+
   it('populates every linked account from raw permit sales, including Echo volume', () => {
     const result = summarizeLinkedWholesaleAccountSales({
       accounts: [
-        { id: 'account-1', licenseeId: '1998001', licenseeIds: [] },
+        { id: 'account-1', licenseeId: '1998001', licenseeIds: [{ licenseeId: '1998001-1' }] },
         { id: 'account-2', licenseeId: '72045', licenseeIds: [] },
       ],
       rows: [

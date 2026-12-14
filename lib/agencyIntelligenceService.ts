@@ -25,7 +25,7 @@ import {
 import { AGENCY_INTELLIGENCE_RULES_VERSION, AGENCY_INTELLIGENCE_SCORING_VERSION } from './agencyIntelligenceConfig';
 import { getTenantAgencyInventoryWhere } from './ohlqAgencyInventory';
 import { getTenantSalesWhere, getTenantWholesaleSalesWhere } from './ohlqSalesData';
-import { getOhlqLicenseeMatchKeys, normalizeOhlqId } from './ohlqWholesaleMatching';
+import { loadSalesPermitOwnerMap, getSalesPermitKeys, normalizeOhlqId, salesIdentitySelect } from './ohlqWholesaleMatching';
 import { prisma } from './prisma';
 import { getOrganizationTenantConfig, type TenantConfig } from './tenantConfig';
 
@@ -256,13 +256,11 @@ export async function refreshAgencyIntelligence({
         select: { agencyId: true, visitAt: true },
       }),
       db.wholesaleAccount.findMany({
-        where: { agencyId: { not: null }, mergedIntoId: null },
+        where: { mergedIntoId: null },
         select: {
-          id: true,
+          ...salesIdentitySelect,
           agencyId: true,
           isActive: true,
-          licenseeId: true,
-          licenseeIds: { select: { licenseeId: true } },
           ohlqLastEchoPurchaseDate: true,
           opportunities: {
             where: { organizationId, status: { in: [OpportunityStatus.OPEN, OpportunityStatus.ACTIONED] } },
@@ -367,17 +365,10 @@ export async function refreshAgencyIntelligence({
     if (!agencyNumber) return;
     wholesaleByAgencyNumber.set(agencyNumber, [...(wholesaleByAgencyNumber.get(agencyNumber) ?? []), account]);
   });
-  const wholesaleAccountByPermitKey = new Map<string, string>();
-  wholesaleAccounts.forEach((account) => {
-    [account.licenseeId, ...account.licenseeIds.map((value) => value.licenseeId)].forEach((licenseeId) => {
-      getOhlqLicenseeMatchKeys(licenseeId).forEach((matchKey) => wholesaleAccountByPermitKey.set(matchKey, account.id));
-    });
-  });
+  const wholesaleAccountByPermitKey = await loadSalesPermitOwnerMap(db, wholesaleAccounts, wholesaleSalesRows.map(row => row.permitNumber));
   const bottlesByWholesaleAccount = new Map<string, number>();
   wholesaleSalesRows.forEach((row) => {
-    const accountId = getOhlqLicenseeMatchKeys(row.permitNumber)
-      .map((matchKey) => wholesaleAccountByPermitKey.get(matchKey))
-      .find(Boolean);
+    const accountId = wholesaleAccountByPermitKey.get(getSalesPermitKeys(row.permitNumber)[0])?.id;
     if (!accountId) return;
     bottlesByWholesaleAccount.set(accountId, (bottlesByWholesaleAccount.get(accountId) ?? 0) + row.wholesaleBottlesSold);
   });

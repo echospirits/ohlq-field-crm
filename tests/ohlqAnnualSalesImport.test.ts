@@ -185,29 +185,14 @@ describe('syncOhlqAnnualSalesByWholesalePurchaseStateCsv', () => {
     const updates: unknown[] = [];
     const phases: string[] = [];
     const db = {
-      account: {
-        findMany: async () => {
-          phases.push('purchase-state');
-          return [];
-        },
-      },
       ohlqBrandMasterItem: {
         findMany: async () => [{ itemCode: '2804B', name: 'Echo Bourbon' }],
       },
       wholesaleAccount: {
-        findMany: async () => [
-          {
-            address: '123 N Main St',
-            city: 'Columbus',
-            id: 'wholesale-1',
-            licenseeId: '72045',
-            licenseeIds: [],
-            name: 'Adriennes White Rabbit',
-            officialAccountId: null,
-            state: 'OH',
-            zip: '43215',
-          },
-        ],
+        findMany: async () => {
+          phases.push('purchase-state');
+          return [{ id: 'wholesale-1', licenseeId: '72045', licenseeIds: [{ licenseeId: '00072045-1' }] }];
+        },
         updateMany: async ({ data }: { data: unknown }) => {
           updates.push(data);
           return { count: 1 };
@@ -232,7 +217,7 @@ describe('syncOhlqAnnualSalesByWholesalePurchaseStateCsv', () => {
     assert.equal(result.echoPurchaseState.updatedAccounts, 1);
     assert.equal(result.echoPurchaseState.matchedPermitNumbers, 1);
     assert.equal(updates.length, 1);
-    assert.equal(phases[0], 'reconcile');
+    assert.deepEqual(phases, ['reconcile', 'purchase-state']);
 
     const update = updates[0] as {
       ohlqLastEchoPurchaseDate: Date;

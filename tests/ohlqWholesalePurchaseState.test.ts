@@ -13,26 +13,23 @@ const purchaseRow = (overrides = {}) => ({
 });
 
 describe('syncWholesaleAccountEchoPurchaseState', () => {
-  it('updates the latest Echo purchase state for matching wholesale accounts', async () => {
+  it('updates the latest Echo purchase state for an exact permit without an address', async () => {
     const updates: unknown[] = [];
     const db = {
-      account: {
-        findMany: async () => [],
-      },
       ohlqBrandMasterItem: {
         findMany: async () => [{ itemCode: '0100A', name: 'Echo Vodka' }],
       },
       wholesaleAccount: {
         findMany: async () => [
           {
-            address: '123 N Main St',
-            city: 'Columbus',
+            address: null,
+            city: null,
             id: 'wholesale-1',
-            licenseeId: '72045',
+            licenseeId: '72045-0001',
             name: 'Adriennes White Rabbit',
             officialAccountId: null,
             state: 'OH',
-            zip: '43215',
+            zip: null,
           },
         ],
         updateMany: async ({ data }: { data: unknown }) => {
@@ -69,46 +66,55 @@ describe('syncWholesaleAccountEchoPurchaseState', () => {
     assert.ok(update.ohlqLastEchoPurchaseUpdatedAt instanceof Date);
   });
 
-  it('matches a sales permit to an active wholesale account through same-address official records', async () => {
-    const updates: unknown[] = [];
-    let wholesaleFindCount = 0;
+  it('does not search by address or official link when no permit base matches', async () => {
+    let searches = 0;
+    const db = {
+      account: { findMany: async () => assert.fail('an unrelated permit cannot use address confirmation') },
+      ohlqBrandMasterItem: { findMany: async () => [] },
+      wholesaleAccount: {
+        findMany: async ({ where }: { where: unknown }) => {
+          searches++;
+          assert.doesNotMatch(JSON.stringify(where), /address|city|zip|officialAccountId/i);
+          return [{
+            id: 'wholesale-1',
+            address: '123 N Main St.',
+            city: 'COLUMBUS',
+            zip: '43215-1234',
+            licenseeId: 'manual-old-id',
+            officialAccountId: 'official-1',
+          }];
+        },
+        updateMany: async () => assert.fail('cannot update an account without its permit'),
+      },
+    } as unknown as PrismaClient;
+
+    const result = await syncWholesaleAccountEchoPurchaseState({ db, rows: [purchaseRow()] });
+    assert.equal(searches, 1);
+    assert.equal(result.matchedPermitNumbers, 0);
+    assert.deepEqual(result.unmatchedPermitNumbers, ['00072045-1']);
+    assert.equal(result.updatedAccounts, 0);
+  });
+
+  it('allows a different suffix only with independent confirmation of the reported permit at the same address', async () => {
+    const location = { address: '1765 W 3RD AVE', city: 'COLUMBUS', state: 'OH', zip: '43212' };
+    const updates: Array<[string, number]> = [];
     const db = {
       account: {
         findMany: async () => [
-          {
-            address: '123 North Main Street',
-            city: 'Columbus',
-            id: 'official-1',
-            licenseeId: '00072045-1',
-            officialWholesale: null,
-            state: 'OH',
-            zip: '43215',
-          },
+          { ...location, licenseeId: '4739215-0002' },
+          { ...location, licenseeId: '4739215-0003', address: '1715 W 3RD AVE' },
+          { ...location, licenseeId: '4739215-0001' },
+          { ...location, licenseeId: '5983793-0001' },
         ],
       },
-      ohlqBrandMasterItem: {
-        findMany: async () => [{ itemCode: '0100A', name: 'Echo Vodka' }],
-      },
+      ohlqBrandMasterItem: { findMany: async () => [] },
       wholesaleAccount: {
-        findMany: async () => {
-          wholesaleFindCount += 1;
-          return wholesaleFindCount === 1
-            ? []
-            : [
-                {
-                  address: '123 N Main St.',
-                  city: 'COLUMBUS',
-                  id: 'wholesale-1',
-                  licenseeId: 'manual-old-id',
-                  name: 'Adriennes White Rabbit',
-                  officialAccountId: null,
-                  state: 'Ohio',
-                  zip: '43215-1234',
-                },
-              ];
-        },
-        updateMany: async ({ data }: { data: unknown }) => {
-          updates.push(data);
+        findMany: async () => [
+          { ...location, id: 'knotty', licenseeId: '04739215-1', licenseeIds: [] },
+          { ...location, id: 'other', licenseeId: '01162963-1', licenseeIds: [] },
+        ],
+        updateMany: async ({ where, data }: { where: { id: string }; data: { ohlqLastEchoPurchaseBottles: number } }) => {
+          updates.push([where.id, data.ohlqLastEchoPurchaseBottles]);
           return { count: 1 };
         },
       },
@@ -116,20 +122,76 @@ describe('syncWholesaleAccountEchoPurchaseState', () => {
 
     const result = await syncWholesaleAccountEchoPurchaseState({
       db,
-      rows: [purchaseRow()],
+      rows: [
+        purchaseRow({ permitNumber: '04739215-2', wholesaleBottlesSold: 5 }),
+        purchaseRow({ permitNumber: '04739215-3' }), // Different building on the same numbered street.
+        purchaseRow({ permitNumber: '04739215-4' }), // No record for this specific suffix.
+        purchaseRow({ permitNumber: '05983793-1' }), // Same address, unrelated permit base.
+      ],
     });
 
     assert.equal(result.matchedPermitNumbers, 1);
-    assert.equal(result.updatedAccounts, 1);
-    assert.equal(updates.length, 1);
+    assert.deepEqual(result.unmatchedPermitNumbers, ['04739215-3', '04739215-4', '05983793-1']);
+    assert.deepEqual(updates, [['knotty', 5]]);
   });
 
-  it('matches sales permits against secondary wholesale Licensee IDs', async () => {
+  it('leaves a confirmed suffix unmatched when two accounts share the same permit base and address', async () => {
+    const location = { address: '123 N Main St', city: 'Columbus', state: 'OH', zip: '43215' };
+    const db = {
+      account: { findMany: async () => [{ ...location, licenseeId: '00072045-1' }] },
+      ohlqBrandMasterItem: { findMany: async () => [] },
+      wholesaleAccount: {
+        findMany: async () => [
+          { ...location, id: 'first', licenseeId: '72045-2', licenseeIds: [] },
+          { ...location, id: 'second', licenseeId: '72045-3', licenseeIds: [] },
+        ],
+        updateMany: async () => assert.fail('ambiguous suffix ownership must not update either account'),
+      },
+    } as unknown as PrismaClient;
+
+    const result = await syncWholesaleAccountEchoPurchaseState({ db, rows: [purchaseRow()] });
+    assert.deepEqual(result.unmatchedPermitNumbers, ['00072045-1']);
+    assert.equal(result.updatedAccounts, 0);
+  });
+
+  it('rejects ambiguous owners and unconfirmed suffixes without losing exact addressless matches', async () => {
+    const updates: Array<[string, number]> = [];
+    const db = {
+      ohlqBrandMasterItem: { findMany: async () => [] },
+      wholesaleAccount: {
+        findMany: async () => [
+          { id: 'first', licenseeId: '00072045-1', licenseeIds: [{ licenseeId: '98185250010' }] },
+          { id: 'second', licenseeId: '99999', licenseeIds: [{ licenseeId: '72045-0001' }] },
+          { id: 'third', licenseeId: '4739215', licenseeIds: [{ licenseeId: '04739215-1' }] },
+        ],
+        updateMany: async ({ where, data }: { where: { id: string }; data: { ohlqLastEchoPurchaseBottles: number } }) => {
+          updates.push([where.id, data.ohlqLastEchoPurchaseBottles]);
+          return { count: 1 };
+        },
+      },
+    } as unknown as PrismaClient;
+
+    const result = await syncWholesaleAccountEchoPurchaseState({
+      db,
+      rows: [
+        purchaseRow(),
+        purchaseRow({ permitNumber: '72045' }),
+        purchaseRow({ permitNumber: '04739215-2' }),
+        purchaseRow({ permitNumber: '04739215-1-1' }),
+        purchaseRow({ permitNumber: '9818525-0010', wholesaleBottlesSold: 3 }),
+        purchaseRow({ permitNumber: '04739215-1', wholesaleBottlesSold: 5 }),
+      ],
+    });
+
+    assert.equal(result.matchedPermitNumbers, 2);
+    assert.deepEqual(result.unmatchedPermitNumbers, ['00072045-1', '04739215-1-1', '04739215-2', '72045']);
+    assert.equal(result.updatedAccounts, 2);
+    assert.deepEqual(updates, [['first', 3], ['third', 5]]);
+  });
+
+  it('matches an explicit secondary permit without an address or directory record', async () => {
     const updates: unknown[] = [];
     const db = {
-      account: {
-        findMany: async () => [],
-      },
       ohlqBrandMasterItem: {
         findMany: async () => [{ itemCode: '0100A', name: 'Echo Vodka' }],
       },
@@ -168,9 +230,6 @@ describe('syncWholesaleAccountEchoPurchaseState', () => {
     const updates: unknown[] = [];
     let firstWholesaleWhere: Record<string, unknown> | null = null;
     const db = {
-      account: {
-        findMany: async () => [],
-      },
       ohlqBrandMasterItem: {
         findMany: async () => [{ itemCode: '0100A', name: 'Echo Vodka' }],
       },
@@ -182,7 +241,7 @@ describe('syncWholesaleAccountEchoPurchaseState', () => {
               address: '123 N Main St',
               city: 'Columbus',
               id: 'wholesale-inactive',
-              licenseeId: '72045',
+              licenseeId: '00072045-1',
               licenseeIds: [],
               name: 'Inactive Official Buyer',
               officialAccountId: 'official-1',

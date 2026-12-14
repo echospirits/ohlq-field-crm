@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { getOhlqLicenseeMatchKeys } from '../ohlqWholesaleMatching';
+import { getSalesPermitKeys, loadSalesPermitOwnerMap, salesIdentitySelect } from '../ohlqWholesaleMatching';
 import { formatDateInputValue } from '../dateTime';
 import { analyticsRules, comparisonRange, day, shiftDay, type AnalyticsData, type Channel, type Filters, type Product } from './model';
 
@@ -46,20 +46,17 @@ export const ohioAdapter: MarketAdapter = {
       db.worklistItem.findMany({ where: { organizationId, OR: [{ status: { in: ['OPEN', 'IN_PROGRESS'] } }, { status: 'COMPLETED', completedAt: activityBounds }] }, select: { id: true, agencyId: true, wholesaleAccountId: true, status: true, source: true, completedAt: true } }),
       db.salesOpportunity.findMany({ where: { organizationId, OR: [{ status: { in: ['OPEN', 'ACTIONED', 'SNOOZED'] } }, { createdAt: activityBounds }, { resolvedAt: activityBounds }, { convertedAt: activityBounds }] }, select: { id: true, wholesaleAccountId: true, status: true, createdAt: true, resolvedAt: true, convertedAt: true } }),
     ]);
-    const keys = new Map<string, Set<string>>();
-    // This is one batched identity read, not a query per permit. Global public
-    // identities detect collisions; no tenant configuration or contact fields.
-    if (wholesale.length) {
-      const identities = await db.wholesaleAccount.findMany({ where: { mergedIntoId: null, state: 'OH' }, select: { id: true, licenseeId: true, licenseeIds: { select: { licenseeId: true } } } });
-      for (const a of identities) for (const id of [a.licenseeId, ...a.licenseeIds.map(x => x.licenseeId)]) for (const key of getOhlqLicenseeMatchKeys(id)) {
-        const ids = keys.get(key) ?? new Set<string>(); ids.add(a.id); keys.set(key, ids);
-      }
-    }
     const permitMap = new Map<string, string>();
-    for (const row of wholesale) {
-      if (permitMap.has(row.permitNumber)) continue;
-      const ids = new Set(getOhlqLicenseeMatchKeys(row.permitNumber).flatMap(key => [...(keys.get(key) ?? [])]));
-      if (ids.size === 1) permitMap.set(row.permitNumber, [...ids][0]);
+    // Resolve all permits in one batch, using the public Ohio directory.
+    if (wholesale.length) {
+      const identities = await db.wholesaleAccount.findMany({ where: { mergedIntoId: null, state: 'OH' }, select: salesIdentitySelect });
+      const permits = [...new Set(wholesale.map(row => row.permitNumber))];
+      const owners = await loadSalesPermitOwnerMap(db, identities, permits);
+      for (const permit of permits) {
+        const [key] = getSalesPermitKeys(permit);
+        const owner = key && owners.get(key);
+        if (owner) permitMap.set(permit, owner.id);
+      }
     }
     const agencyNumbers = [...new Set(retail.map(r => r.agencyId))];
     const agencyIds = [...new Set([...visits, ...tasks].flatMap(r => r.agencyId ? [r.agencyId] : []))];

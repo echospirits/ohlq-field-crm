@@ -149,9 +149,41 @@ test('Ohio adapter scopes every CRM query, uses only selected item codes, and re
     worklistItem: { findMany: async (args: any) => { scope(args); return []; } },
     salesOpportunity: { findMany: async (args: any) => { scope(args); return []; } },
     agency: { findMany: async () => [{ id: 'agency', agencyId: '100', name: 'Public agency', city: null }] },
-    wholesaleAccount: { findMany: async (args: any) => args.select.licenseeId ? [{ id: 'w1', licenseeId: '123', licenseeIds: [] }, { id: 'w2', licenseeId: '123-0001', licenseeIds: [] }] : [] },
+    wholesaleAccount: { findMany: async (args: any) => args.select.licenseeId ? [{ id: 'w1', licenseeId: '123', licenseeIds: [] }, { id: 'w2', licenseeId: '123-0001', licenseeIds: [{ licenseeId: '00123' }] }] : [] },
   } as unknown as AnalyticsDb;
   const data = await ohioAdapter.load(db, 'org-a', [fixture().products[0]], filters());
   assert.equal(data.sales[0].quantity, 7); assert.ok(data.sales[0].account.includes('unmatched'));
   assert.equal(data.activity[0].date, '2026-09-02'); assert.ok(data.warnings[0].includes('1 sales identities'));
+});
+
+test('Ohio analytics accepts explicit permits or address-confirmed suffixes and keeps unresolved sales in totals', async () => {
+  const reportDate = new Date('2026-09-02');
+  const location = { address: '100 W 3rd Ave', city: 'Columbus', state: 'OH', zip: '43212' };
+  const accounts = [
+    { ...location, id: 'first', licenseeId: '3453100', licenseeIds: [{ licenseeId: '03453100-1' }] },
+    { ...location, address: '200 W 3rd Ave', id: 'second', licenseeId: '3453100-00003', licenseeIds: [] },
+  ];
+  const rows = ['3453100', '3453100-001', '03453100-3', '03453100-2', '03453100-4'].map((permitNumber, i) => ({
+    permitNumber, reportDate, brand: 'A', _sum: { wholesaleBottlesSold: i + 1 },
+  }));
+  const empty = { findMany: async () => [] };
+  const db = {
+    $queryRaw: async () => [{ reportDate }],
+    ohlqAnnualSalesByWholesaleRow: { groupBy: async () => rows },
+    loggedVisit: empty, worklistItem: empty, salesOpportunity: empty,
+    account: { findMany: async () => [
+      { ...location, address: '300 W 3rd Ave', licenseeId: '3453100-0002' },
+      { ...location, address: '100 West Third Avenue', licenseeId: '3453100-0004' },
+    ] },
+    wholesaleAccount: { findMany: async ({ select }: { select: { licenseeId?: boolean } }) =>
+      select.licenseeId ? accounts : accounts.map(({ id }) => ({ id, name: id, city: 'Columbus' })) },
+  } as unknown as AnalyticsDb;
+  const f = filters({ channel: 'wholesale', start: '2026-09-02', end: '2026-09-02' });
+  const data = await ohioAdapter.load(db, 'org-a', [fixture().products[0]], f);
+  assert.deepEqual(data.sales.map(row => row.account), [
+    'OH:wholesale:first', 'OH:wholesale:first', 'OH:wholesale:second', 'OH:wholesale:unmatched:03453100-2', 'OH:wholesale:first',
+  ]);
+  const summary = summarize(data, f);
+  assert.equal(summary.quantity, 15);
+  assert.equal(summary.groupCounts.purchasing, 2);
 });
