@@ -1,6 +1,6 @@
 import Papa from 'papaparse';
 import { normalizeOhioWholesaleCity } from './ohioWholesaleCities';
-import { areOhlqAddressesSame, getOhlqLicenseeMatchKeys, normalizeOhlqAddressPart } from './ohlqWholesaleMatching';
+import { areOhlqAddressesSame, getOhlqLicenseeMatchKeys, isTransientOhlqAccount, normalizeOhlqAddressPart } from './ohlqWholesaleMatching';
 import { getWholesaleAddressValuesForImport, type WholesaleAddressProtection } from './wholesaleAddressProtection';
 
 export type AccountMasterCsvRow = {
@@ -243,9 +243,6 @@ export function choosePrimaryAccountMasterRow(rows: AccountMasterRow[]) {
 
 const normalizeLicenseeId = (value: unknown) => String(value ?? '').trim().toUpperCase();
 
-const isTransient = (row: AccountMasterCsvRow) =>
-  /transient/i.test(String(row.DBA ?? '')) || /transient/i.test(String(row.Ownership ?? ''));
-
 const preferredDuplicateNames = new Map([
   ['3843801-0015', 'LIBERTY WINE & LIQUOR'],
 ]);
@@ -344,7 +341,7 @@ export function parseAccountMasterCsv(
     throw new Error(`CSV parse failed near row ${first.row ?? 'unknown'}: ${first.message}`);
   }
 
-  const eligibleRows = parsed.data.filter((row) => !isTransient(row));
+  const eligibleRows = parsed.data.filter((row) => !isTransientOhlqAccount(row.DBA, row.Ownership));
   const normalizedRows = eligibleRows.map(toAccountMasterRow).filter(Boolean) as AccountMasterRow[];
   const identityFrequency = new Map<string, number>();
   const getBusinessIdentity = (row: AccountMasterRow) =>

@@ -145,6 +145,30 @@ describe('OHLQ wholesale licensee matching', () => {
     assert.equal(buildSalesPermitOwnerMap([{ ...account, city: 'Dayton' }], [dayton]).get('1998001-1')?.id, account.id);
   });
 
+  it('ignores transient seller locations for both conflicts and confirmations while retaining exact permits', () => {
+    const buyer = { id: 'buyer', licenseeId: '1998001', address: '810 E 1st St', zip: '45402' };
+    const different = { address: '4563 Roosevelt Blvd', zip: '45044' };
+    const reported = { ...different, licenseeId: '01998001-1' };
+    const exact = { id: 'bona', licenseeId: '00815540-2', address: '945 King Ave', zip: '43212' };
+    for (const marker of [{ name: 'Brandt Distilling TRANSIENT' }, { ownership: 'Arena Liquors LLC Transient' }]) {
+      const directory = [
+        { ...reported, ...marker },
+        { ...buyer, licenseeId: '1998001-2', ...marker },
+        { ...different, licenseeId: '1998001-3', ...marker },
+        { ...buyer, licenseeId: '01998001-03', ownership: null },
+        { ...different, licenseeId: exact.licenseeId, ...marker },
+      ];
+      const owners = buildSalesPermitOwnerMap([buyer, exact], directory);
+      assert.equal(owners.get('1998001-1')?.id, buyer.id);
+      assert.equal(owners.has('1998001-2'), false);
+      assert.equal(owners.get('1998001-3')?.id, buyer.id);
+      assert.equal(owners.get('815540-2')?.id, exact.id);
+      assert.equal(buildSalesPermitOwnerMap([buyer], [...directory, reported]).has('1998001-1'), false);
+      const sibling = { id: 'other', licenseeId: '1998001-4' };
+      assert.equal(buildSalesPermitOwnerMap([buyer, sibling], directory).has('1998001-1'), false);
+    }
+  });
+
   it('never picks a winner when accounts claim the same normalized permit', () => {
     const accounts = [
       { id: 'one', licenseeId: '12345-2' },

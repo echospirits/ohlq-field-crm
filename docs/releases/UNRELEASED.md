@@ -1,5 +1,9 @@
 # Unreleased
 
+## Transient wholesale directory entries — December 14, 2026
+
+Neat now ignores OHLQ directory rows marked “transient” in the name or ownership field when checking a buyer’s address. A seller’s address can no longer block a valid permit match or confirm an unrelated location. The sales remain eligible for both tracked and all-spirits totals. Exact saved permits, the unique first-location rule, higher-suffix checks and the 30-day window are unchanged. No migration, historical rewrite, configuration or dependency change. See the [0.15.31 release notes](0.15.31.md).
+
 ## First-location wholesale permits — December 14, 2026
 
 A report ending in `-1` can now match a saved bare permit or alias when only one account claims the numeric base and no known address conflicts. Leading zeros are ignored. Explicit permit matches still take priority. Other suffix changes still require confirmation at the same premises. The 30-day window and product filters are unchanged. No migration, historical rewrite, configuration or dependency change. See the [0.15.30 release notes](0.15.30.md).

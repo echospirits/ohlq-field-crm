@@ -134,7 +134,11 @@ const savedPermits = (account: OhlqWholesaleLookupAccount) => [
 ].map(normalizeOhlqId).filter((id): id is string => Boolean(id));
 
 type PurchaseAccount = OhlqWholesaleLookupAccount & { id: string };
-type DirectoryPermit = AddressIdentity & { licenseeId: string | null };
+type DirectoryPermit = AddressIdentity & { licenseeId: string | null; name?: string | null; ownership?: string | null };
+
+export const isTransientOhlqAccount = (name?: string | null, ownership?: string | null) =>
+  /transient/i.test(name ?? '') || /transient/i.test(ownership ?? '');
+
 const addressSelect = { address: true, city: true, state: true, zip: true } as const;
 export const salesIdentitySelect = {
   id: true, licenseeId: true, licenseeIds: { select: { licenseeId: true } }, ...addressSelect,
@@ -209,6 +213,9 @@ export function buildSalesPermitOwnerMap<T extends PurchaseAccount>(
   }
   const confirmed = new Map<string, T | null>();
   for (const record of directory) {
+    // Older imports kept transient seller addresses. They can neither
+    // confirm nor contradict a buyer's location. Keep the sale itself.
+    if (isTransientOhlqAccount(record.name, record.ownership)) continue;
     const [key] = getSalesPermitKeys(record.licenseeId);
     if (!key) continue;
     const base = key.match(/^(\d+)(?:-\d+)*$/)?.[1];
@@ -257,7 +264,7 @@ export async function loadSalesPermitOwnerMap<T extends PurchaseAccount>(
         ? { OR: needed.map(token => ({ licenseeId: { contains: token } })) }
         : { licenseeId: { not: null } }),
     },
-    select: { licenseeId: true, ...addressSelect },
+    select: { licenseeId: true, name: true, ownership: true, ...addressSelect },
   });
   return buildSalesPermitOwnerMap(accounts, directory, needed && new Set(needed));
 }
