@@ -82,6 +82,7 @@ Start with [implementation progress](engineering/implementation-progress.md) and
 
 ## CRM operator guides
 
+- [Spirits calculators and reference examples](spirits-calculators.md)
 - [Integration setup and Communications retirement](engineering/integration-setup.md)
 - [CRM migration runbook](engineering/crm-migration-runbook.md)
 - [CRM security review](engineering/crm-security-review.md)

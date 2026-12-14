@@ -23,8 +23,18 @@ test('desktop navigation keeps work and account areas intentionally grouped', ()
   );
   assert.deepEqual(getNavigationItems('production').map(item => [item.label, item.href]), [
     ['Supplies', '/production-supplies'],
+    ['Calculators', '/production-calculators'],
     ['Forecasting', '/analytics/production'],
   ]);
+});
+
+test('spirits calculators use core access independently of the two Production pilots', () => {
+  for (const features of [[], ['PRODUCTION_FORECASTING', 'PRODUCTION_SUPPLIES'], ['CORE_CRM']]) {
+    const visible = features.includes('CORE_CRM');
+    for (const items of [getNavigationItems('production', features), getMoreNavigationItems(false, features)]) {
+      assert.equal(items.some(item => item.href === '/production-calculators'), visible);
+    }
+  }
 });
 
 test('pipeline navigation is feature gated', () => {
