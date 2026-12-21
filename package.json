@@ -1,6 +1,6 @@
 {
   "name": "ohlq-field-crm-mvp",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -22,6 +22,7 @@
     "sync:ohlq-brand-master": "tsx scripts/sync-ohlq-brand-master.ts",
     "sync:ohlq-tenant-inventory": "tsx scripts/sync-ohlq-tenant-inventory.ts",
     "sync:production-sources": "tsx scripts/sync-production-sources.ts",
+    "sync:toast-reporting": "tsx scripts/sync-toast-reporting.ts",
     "repair:ohlq-tenant-credentials": "tsx scripts/repair-ohlq-tenant-credentials.ts",
     "repair:wholesale-location-duplicates": "tsx scripts/repair-wholesale-location-duplicates.ts",
     "download:ohlq-annual-sales": "tsx scripts/download-ohlq-annual-sales.ts",

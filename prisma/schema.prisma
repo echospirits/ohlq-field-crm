@@ -493,6 +493,7 @@ model User {
 }
 
 model Organization {
+  toastHospitalityVenues ToastHospitalityVenue[]
   retailPlacementShadowState RetailPlacementShadowState?
   retailPlacementShadowDays RetailPlacementShadowDay[]
   retailPlacementShadowForecasts RetailPlacementShadowForecast[]
@@ -3925,4 +3926,113 @@ model RetailPlacementShadowEpisode {
   agency Agency @relation(fields: [agencyId], references: [id], onDelete: Restrict)
   forecast RetailPlacementShadowForecast? @relation(fields: [organizationId, agencyId, itemCode, forecastId], references: [organizationId, agencyId, itemCode, id], onDelete: Restrict)
   @@index([organizationId, startedOn, id], map: "RetailPlacementShadowEpisode_review_idx")
+}
+
+model ToastHospitalityVenue {
+  organizationId    String
+  restaurantGuid    String
+  venueKey          String
+  name              String
+  timezone          String
+  closeoutHour      Int
+  historyStart      DateTime @db.Date
+  firstBusinessDate DateTime? @db.Date
+  enabled           Boolean @default(false)
+  createdAt         DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "ToastHospitalityVenue_organization_fkey")
+  categories        ToastHospitalityCategory[]
+  days              ToastHospitalityDay[]
+  syncState         ToastHospitalitySyncState?
+
+  @@id([organizationId, restaurantGuid])
+  @@unique([organizationId, venueKey], map: "ToastHospitalityVenue_org_venue_key")
+}
+
+model ToastHospitalityCategory {
+  organizationId String
+  restaurantGuid String
+  categoryGuid   String
+  name           String
+  sourceKind     String @default("SALES_CATEGORY")
+  reportingGroup String @default("UNMAPPED")
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  venue          ToastHospitalityVenue @relation(fields: [organizationId, restaurantGuid], references: [organizationId, restaurantGuid], onDelete: Restrict, onUpdate: Cascade, map: "ToastHospitalityCategory_venue_fkey")
+  sales          ToastHospitalityCategorySales[]
+
+  @@id([organizationId, restaurantGuid, categoryGuid])
+}
+
+model ToastHospitalityDay {
+  organizationId          String
+  restaurantGuid          String
+  businessDate            DateTime @db.Date
+  orderCount              Int
+  checkCount              Int
+  guestCount              Int?
+  grossSales              Decimal @db.Decimal(20, 4)
+  discounts               Decimal @db.Decimal(20, 4)
+  netBeforeRefunds        Decimal @db.Decimal(20, 4)
+  refunds                 Decimal @db.Decimal(20, 4)
+  netSales                Decimal @db.Decimal(20, 4)
+  serviceCharges          Decimal @db.Decimal(20, 4)
+  serviceChargeRefunds     Decimal @db.Decimal(20, 4)
+  customRefunds           Decimal @db.Decimal(20, 4)
+  controlDifference       Decimal @db.Decimal(20, 4)
+  unallocatedNetSales     Decimal? @db.Decimal(20, 4)
+  tax                     Decimal? @db.Decimal(20, 4)
+  tips                    Decimal? @db.Decimal(20, 4)
+  coverageStatus          String
+  reconciliationStatus   String @default("UNVERIFIED")
+  reconciledAt            DateTime? @db.Timestamptz(6)
+  reconciliationReference String?
+  requestedAt             DateTime @db.Timestamptz(6)
+  fetchedAt               DateTime @db.Timestamptz(6)
+  sourceUpdatedAt         DateTime? @db.Timestamptz(6)
+  requestId               String
+  venue                   ToastHospitalityVenue @relation(fields: [organizationId, restaurantGuid], references: [organizationId, restaurantGuid], onDelete: Restrict, onUpdate: Cascade, map: "ToastHospitalityDay_venue_fkey")
+  categorySales           ToastHospitalityCategorySales[]
+
+  @@id([organizationId, restaurantGuid, businessDate])
+  @@index([organizationId, businessDate], map: "ToastHospitalityDay_org_date_idx")
+}
+
+model ToastHospitalityCategorySales {
+  organizationId   String
+  restaurantGuid   String
+  businessDate     DateTime @db.Date
+  categoryGuid     String
+  categoryName     String
+  quantity         Decimal? @db.Decimal(20, 4)
+  grossSales       Decimal @db.Decimal(20, 4)
+  discounts        Decimal @db.Decimal(20, 4)
+  netBeforeRefunds Decimal @db.Decimal(20, 4)
+  refunds          Decimal @db.Decimal(20, 4)
+  netSales         Decimal @db.Decimal(20, 4)
+  day              ToastHospitalityDay @relation(fields: [organizationId, restaurantGuid, businessDate], references: [organizationId, restaurantGuid, businessDate], onDelete: Cascade, onUpdate: Cascade, map: "ToastHospitalityCategorySales_day_fkey")
+  category         ToastHospitalityCategory @relation(fields: [organizationId, restaurantGuid, categoryGuid], references: [organizationId, restaurantGuid, categoryGuid], onDelete: Restrict, onUpdate: Cascade, map: "ToastHospitalityCategorySales_category_fkey")
+
+  @@id([organizationId, restaurantGuid, businessDate, categoryGuid])
+  @@index([organizationId, restaurantGuid, categoryGuid, businessDate], map: "ToastHospitalityCategorySales_category_date_idx")
+}
+
+model ToastHospitalitySyncState {
+  organizationId   String
+  restaurantGuid   String
+  lastAttemptDate  DateTime? @db.Date
+  lastAttemptAt    DateTime? @db.Timestamptz(6)
+  lastSuccessAt    DateTime? @db.Timestamptz(6)
+  status          String @default("IDLE")
+  lastErrorCode   String?
+  backfillCursor  DateTime? @db.Date
+  modifiedThroughAt DateTime? @db.Timestamptz(6)
+  pendingBusinessDates String[] @default([])
+  pendingModifiedThroughAt DateTime? @db.Timestamptz(6)
+  leaseToken      String?
+  leaseExpiresAt  DateTime? @db.Timestamptz(6)
+  updatedAt       DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  venue           ToastHospitalityVenue @relation(fields: [organizationId, restaurantGuid], references: [organizationId, restaurantGuid], onDelete: Restrict, onUpdate: Cascade, map: "ToastHospitalitySyncState_venue_fkey")
+
+  @@id([organizationId, restaurantGuid])
 }

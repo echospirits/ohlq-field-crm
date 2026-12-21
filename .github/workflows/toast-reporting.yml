@@ -1,0 +1,51 @@
+name: Refresh Toast hospitality reporting
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+    # After the verified 4am Eastern closeout in both standard and daylight time.
+    - cron: "47 10 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Refresh scope
+        required: true
+        default: hourly
+        type: choice
+        options: [hourly, nightly]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: toast-reporting-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    # Delivery alone does not activate ingestion. This never runs in neat-tst.
+    if: >-
+      github.repository == 'echospirits/ohlq-field-crm' &&
+      github.ref == 'refs/heads/main' &&
+      vars.TOAST_REPORTING_SCHEDULE_ENABLED == 'true'
+    environment: Production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Run the authenticated reporting refresh
+        env:
+          TOAST_REPORTING_JOB_SECRET: ${{ secrets.TOAST_REPORTING_JOB_SECRET }}
+          REFRESH_MODE: ${{ github.event.schedule == '47 10 * * *' && 'nightly' || inputs.mode || 'hourly' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ${#TOAST_REPORTING_JOB_SECRET} -lt 24 ]]; then
+            echo "The dedicated production Toast scheduler credential is not configured."
+            exit 1
+          fi
+          case "$REFRESH_MODE" in hourly|nightly) ;; *) exit 1 ;; esac
+          # Fixed verified production destination; do not follow redirects or
+          # place credentials in URLs, command output, or workflow artifacts.
+          curl --silent --show-error --fail --max-time 285 \
+            --header "Authorization: Bearer $TOAST_REPORTING_JOB_SECRET" \
+            "https://crm.echospirits.com/api/cron/toast-reporting?mode=$REFRESH_MODE"
