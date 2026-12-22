@@ -114,6 +114,21 @@ export function aggregateToastBusinessDay(input: AggregateToastBusinessDayInput)
     }
   }
 
+  // Validated counts can carry more precision than the nullable category column.
+  // Prices already include the split. Never multiply them by the item count.
+  function itemQuantity(value: ToastSelection['quantity'], context: Context): Decimal | null {
+    const count = new Money(value);
+    if (!count.isFinite() || count.lt(0) || count.gt('1000000000000')) {
+      observe('INVALID_QUANTITY', 'An item count is outside the supported range.', context);
+      return null;
+    }
+    if (count.decimalPlaces() > 4) {
+      observe('QUANTITY_PRECISION', 'The exact item count cannot be represented for this category.', context, undefined, 'warning');
+      return null;
+    }
+    return count;
+  }
+
   for (const raw of input.categories) {
     const parsed = toastCategorySchema.safeParse(raw);
     if (!parsed.success) { observe('INVALID_CATEGORY', 'A sales category could not be validated.'); continue; }
@@ -281,13 +296,13 @@ export function aggregateToastBusinessDay(input: AggregateToastBusinessDayInput)
       }
     }
     if (depth === 0) {
-      const quantity = amount(selection.quantity, selectionContext);
-      if (categoryKeys.size > 1) {
+      const quantity = itemQuantity(selection.quantity, selectionContext);
+      if (quantity === null || categoryKeys.size > 1) {
         for (const key of categoryKeys) buckets.get(key)!.quantity = null;
-      } else if (quantity && categoryKeys.size === 1) {
+      } else if (categoryKeys.size === 1) {
         const target = buckets.get([...categoryKeys][0])!;
         // Same-category modifiers never create additional item counts. A prior
-        // mixed-category item leaves quantity unknown for this category/day.
+        // unknown count stays unknown for this category/day.
         if (target.quantity !== null) target.quantity = target.quantity.plus(quantity);
       }
     }

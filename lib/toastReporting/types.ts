@@ -30,6 +30,11 @@ export const toastMoneySchema = z.union([
   z.number().finite(),
   z.string().regex(/^-?\d+(?:\.\d{1,8})?$/).max(32),
 ]);
+// A split item may have a recurring fractional count even when all prices are exact.
+const toastQuantitySchema = z.union([
+  z.number().finite(),
+  z.string().max(32).regex(/^-?\d+(?:\.\d+)?$/),
+]);
 export const toastTimestampSchema = z.string().max(64)
   .regex(/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/)
   .refine(value => Number.isFinite(Date.parse(value)));
@@ -119,7 +124,7 @@ export type ToastSelection = {
   item?: ToastReference | null;
   displayName?: string | null;
   salesCategory?: ToastReference | null;
-  quantity: ToastMoney;
+  quantity: z.infer<typeof toastQuantitySchema>;
   preDiscountPrice: ToastMoney;
   price: ToastMoney;
   receiptLinePrice?: ToastMoney | null;
@@ -137,7 +142,7 @@ export const toastSelectionSchema: z.ZodType<ToastSelection, z.ZodTypeDef, unkno
   item: referenceSchema.nullish(),
   displayName: z.string().max(2048).nullish(),
   salesCategory: referenceSchema.nullish(),
-  quantity: toastMoneySchema,
+  quantity: toastQuantitySchema,
   preDiscountPrice: toastMoneySchema,
   price: toastMoneySchema,
   receiptLinePrice: toastMoneySchema.nullish(),
@@ -262,7 +267,7 @@ export type ToastCategoryTotal = {
   netBeforeRefunds: string;
   refunds: string;
   netSales: string;
-  /** Top-level item quantity only; null for adjustments or mixed-category modifiers. */
+  /** Null for adjustments, mixed categories or counts that cannot be stored exactly. */
   quantity: string | null;
 };
 

@@ -52,6 +52,35 @@ test('Toast uses extended net prices once, includes unpaid checks and preserves 
   assert.equal(result.categories[0].quantity, '1.0000');
 });
 
+test('Toast split checks preserve exact sales and leave only the unrepresentable item count unknown', () => {
+  for (const quantity of [1 / 3, '0.3333333333333333']) {
+    const result = aggregate({ orders: [order({ checks: [check({ amount: 12, selections: [
+      selection({ quantity, price: '3.12', preDiscountPrice: '3.12', modifiers: [
+        selection({ guid: id(104), quantity, price: 1, preDiscountPrice: 1 }),
+      ] }),
+      selection({ guid: id(101), price: '4.88', preDiscountPrice: '4.88' }),
+      selection({ guid: id(102), salesCategory: { guid: shop }, quantity: '0.2500', price: 4, preDiscountPrice: 4 }),
+    ] })] })] });
+    assert.equal(result.publishable, true);
+    assert.equal(result.totals.netSales, '12.0000');
+    assert.equal(result.totals.controlDifference, '0.0000');
+    assert.equal(result.categories.find(row => row.categoryGuid === bar)?.quantity, null);
+    assert.equal(result.categories.find(row => row.categoryGuid === bar)?.netSales, '8.0000');
+    assert.equal(result.categories.find(row => row.categoryGuid === shop)?.quantity, '0.2500');
+    assert.ok(result.observations.some(o => o.code === 'QUANTITY_PRECISION' && o.severity === 'warning'));
+  }
+});
+
+test('Toast rejects bad counts, excess monetary precision and unbalanced checks even on split items', () => {
+  for (const values of [{ quantity: -1 }, { quantity: 1e13 }, { quantity: 'NaN' }, { quantity: Infinity },
+    { quantity: 1 / 3, price: '18.00001' }, { quantity: 1 / 3, preDiscountPrice: 20.00001 },
+    { quantity: 1 / 3, price: '17.99' }]) {
+    const result = aggregate({ orders: [order({ checks: [check({ selections: [selection(values)] })] })] });
+    assert.equal(result.publishable, false);
+    assert.ok(result.observations.some(o => o.severity === 'error'));
+  }
+});
+
 test('Toast nested modifiers are not counted twice and mixed categories use exclusive components', () => {
   const child = selection({ guid: id(101), salesCategory: { guid: shop }, preDiscountPrice: 8, price: 8, optionGroupPricingMode: 'ADJUSTS_PRICE' });
   const result = aggregate({ orders: [order({ checks: [check({ selections: [selection({ quantity: 3, modifiers: [child] })] })] })] });
