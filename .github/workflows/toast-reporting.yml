@@ -2,15 +2,15 @@ name: Refresh Toast hospitality reporting
 
 on:
   schedule:
-    - cron: "17 * * * *"
-    # After the verified 4am Eastern closeout in both standard and daylight time.
-    - cron: "47 10 * * *"
+    # One sweep after both venues close out at 4 a.m. local time.
+    - cron: "0 6 * * *"
+      timezone: "America/New_York"
   workflow_dispatch:
     inputs:
       mode:
         description: Refresh scope
         required: true
-        default: hourly
+        default: nightly
         type: choice
         options: [hourly, nightly]
 
@@ -35,7 +35,7 @@ jobs:
       - name: Run the authenticated reporting refresh
         env:
           TOAST_REPORTING_JOB_SECRET: ${{ secrets.TOAST_REPORTING_JOB_SECRET }}
-          REFRESH_MODE: ${{ github.event.schedule == '47 10 * * *' && 'nightly' || inputs.mode || 'hourly' }}
+          REFRESH_MODE: ${{ inputs.mode || 'nightly' }}
         shell: bash
         run: |
           set -euo pipefail
