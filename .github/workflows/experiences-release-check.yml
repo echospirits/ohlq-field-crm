@@ -42,6 +42,8 @@ jobs:
           ./node_modules/.bin/prisma generate
       - name: Audit the selective release
         run: npm run release:check -- --production-ref af34b5b359c845210683938220225c5fdd6fa285 --tst-ref HEAD
+      - name: Install Chromium for the browser fixtures
+        run: ./node_modules/.bin/playwright install --only-shell chromium
       - name: Run application tests
         run: npm test
       - name: Check types

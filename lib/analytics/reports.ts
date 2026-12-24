@@ -31,7 +31,7 @@ export function getInsightsNavigationItems(
       items.push({ key: 'social', label: 'Social Media Analytics', href: '/analytics/instagram' });
     }
   }
-  if (features.includes('PRODUCTION_FORECASTING')) {
+  if (features.includes('PRODUCTION_FORECASTING') && hasEchoAccess(user)) {
     items.push({
       key: 'production-forecasting',
       label: 'Production Forecasting',

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { CORE_PACKAGE_FEATURE_KEYS, DEFAULT_FEATURE_KEYS, ECHO_FEATURE_KEYS, FEATURE_KEYS, FEATURE_REGISTRY, getEnvironmentFeatureKeys, getPackageFeatureKeys, hasIntelligencePackage, INTELLIGENCE_PACKAGE_FEATURE_KEYS, PILOT_FEATURE_KEYS, validateFeatureSelection } from '../lib/featureRegistry';
 import { getNavigationItems, navigationItems } from '../app/components/navigationConfig';
+import { getInsightsNavigationItems } from '../lib/analytics/reports';
 import { normalizeOrganizationIdentifierList } from '../lib/organizationConfiguration';
 
 test('feature registry has stable unique keys and explicit dependency metadata', () => {
@@ -52,7 +53,9 @@ test('former Pilot capabilities are included in Core without buying Intelligence
     assert.equal(FEATURE_REGISTRY[key].beta, undefined);
   }
   assert.deepEqual(validateFeatureSelection(getPackageFeatureKeys(false)).missing, []);
-  assert.equal(getNavigationItems('work', getPackageFeatureKeys(false)).some((item) => item.key === 'analytics'), true);
+  const coreInsights = getInsightsNavigationItems(getPackageFeatureKeys(false), { role: 'USER', organizationId: 'other' });
+  assert.deepEqual(coreInsights.map(i => i.view), ['sales', 'accounts', 'activity']);
+  assert.equal(getNavigationItems('work', getPackageFeatureKeys(false)).some((item) => item.key === 'analytics'), false);
   assert.equal(getNavigationItems('accounts', getPackageFeatureKeys(false)).some((item) => item.key === 'pipeline'), true);
   assert.equal(getNavigationItems('accounts', getPackageFeatureKeys(false)).some((item) => item.key === 'wholesale-orders'), true);
   assert.equal(hasIntelligencePackage(getPackageFeatureKeys(false)), false);

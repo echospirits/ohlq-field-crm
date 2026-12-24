@@ -8,6 +8,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { requireProductionForecastContext } from '../lib/productionForecasting/access';
 import { getMoreNavigationItems, getNavigationItems } from '../app/components/navigationConfig';
+import { getInsightsNavigationItems } from '../lib/analytics/reports';
 import { ForecastTable } from '../app/analytics/production/ForecastTable';
 import { summaryFor } from '../lib/productionForecasting/service';
 import { forecastProduct } from '../lib/productionForecasting/engine';
@@ -35,13 +36,19 @@ test('a foreign organization context cannot be returned even by a faulty resolve
   await assert.rejects(() => requireProductionForecastContext(actor(UserRole.ADMIN), undefined, { tenant: async () => ({ organizationId: 'other', organization: other }) }), /404/);
 });
 
-test('forecast discovery appears in desktop and mobile navigation for platform admins while regular tenant gating remains intact', () => {
+test('forecast discovery is exclusive to Insights for entitled Echo members on desktop and mobile', () => {
   for (const platform of [false, true]) {
     assert.equal(getNavigationItems('production', [], platform).some(i => i.key === 'production-forecasting'), false);
     assert.equal(getMoreNavigationItems(false, [], platform).some(i => i.key === 'production-forecasting'), false);
   }
-  assert.deepEqual(getNavigationItems('production', ['PRODUCTION_FORECASTING']).map(item => item.key), ['production-forecasting']);
-  assert.equal(getMoreNavigationItems(false, ['PRODUCTION_FORECASTING']).some(i => i.key === 'production-forecasting'), true);
+  const features = ['PRODUCTION_FORECASTING'];
+  for (const role of [UserRole.USER, UserRole.ADMIN, UserRole.PLATFORM_ADMIN]) {
+    assert.deepEqual(getInsightsNavigationItems([], actor(role)), []);
+    assert.deepEqual(getInsightsNavigationItems(features, actor(role, 'other')), []);
+    assert.deepEqual(getInsightsNavigationItems(features, actor(role)).map(i => i.href), ['/analytics/production']);
+  }
+  assert.equal(getNavigationItems('production', features).some(i => i.key === 'production-forecasting'), false);
+  assert.equal(getMoreNavigationItems(false, features).some(i => i.key === 'production-forecasting'), false);
 });
 test('one responsive product link carries selected organization and filters into detail', () => {
   const product = { id: 'p', name: 'Rum', code: 'RUM', market: 'OH' };
