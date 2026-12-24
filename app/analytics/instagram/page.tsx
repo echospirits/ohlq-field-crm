@@ -112,7 +112,6 @@ export default async function InstagramInsightsPage({
 
   const data = await loadPosts();
   return <div className="analytics-workspace instagram-insights">
-    <Link className="analytics-back" href="/analytics">← Analytics</Link>
     <PageHeader
       title="Social Media Analytics"
       meta={<span>@{account.handle}</span>}

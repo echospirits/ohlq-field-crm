@@ -1,5 +1,9 @@
 # Unreleased
 
+## Experiences and direct Insights navigation — 0.18.0, December 24, 2026
+
+See the [selective release manifest](0.18.0.md) and [operator guide](../product/experiences.md). The Echo-only summary, verified Groupon proceeds, coverage indicators and direct report links ship together. The Experiences worker remains opt-in. Prior release records and unrelated changes below are preserved.
+
 ## Toast hospitality reporting — released 0.17.0, December 21, 2026
 
 Stable [v0.17.0](https://github.com/echospirits/ohlq-field-crm/releases/tag/v0.17.0) is published and verified Latest at application **`d6ee9deb9cc8de404849504c526dc58095427caf`**, with its exact deployed target preserved. The scoped main-only application, bounded Toast data acquisition, saved desktop Hospitality page and first enabled hourly workflow dispatch pass. Existing historical chart bindings, bottle-sales retention and unrelated main/TST work remain intact.

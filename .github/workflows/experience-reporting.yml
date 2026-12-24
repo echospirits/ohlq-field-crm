@@ -1,0 +1,41 @@
+name: Refresh Echo Experiences
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+      timezone: "America/New_York"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: echo-experiences-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: >-
+      github.repository == 'echospirits/ohlq-field-crm' &&
+      github.ref == 'refs/heads/main' &&
+      vars.EXPERIENCES_SCHEDULE_ENABLED == 'true'
+    environment: Production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Refresh the aggregate
+        env:
+          EXPERIENCES_JOB_SECRET: ${{ secrets.EXPERIENCES_JOB_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ${#EXPERIENCES_JOB_SECRET} -lt 24 ]]; then
+            echo "The experience refresh credential is not configured."
+            exit 1
+          fi
+          # Never follow a redirect or print a response containing provider data.
+          status="$(curl --silent --show-error --max-time 295 --output /dev/null \
+            --write-out '%{http_code}' --request POST \
+            --header "Authorization: Bearer $EXPERIENCES_JOB_SECRET" \
+            "https://crm.echospirits.com/api/cron/experiences")"
+          [[ "$status" == "200" ]]

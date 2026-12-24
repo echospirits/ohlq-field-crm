@@ -494,6 +494,7 @@ model User {
 
 model Organization {
   toastHospitalityVenues ToastHospitalityVenue[]
+  experienceSnapshot ExperienceSnapshot?
   retailPlacementShadowState RetailPlacementShadowState?
   retailPlacementShadowDays RetailPlacementShadowDay[]
   retailPlacementShadowForecasts RetailPlacementShadowForecast[]
@@ -3070,6 +3071,15 @@ model RecipeShare {
  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
  recipe Recipe @relation(fields: [organizationId, recipeId], references: [organizationId, id], onDelete: Cascade)
  @@index([organizationId, recipeId])
+}
+
+/// Single validated aggregate. No guest, employee, check or provider payloads.
+model ExperienceSnapshot {
+  organizationId String @id
+  reportDay DateTime @db.Date
+  generatedAt DateTime @db.Timestamptz(3)
+  payload Json
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
 model EventbriteConnection {

@@ -1,0 +1,50 @@
+name: Verify Neat 0.18.0 Experiences
+
+# Selective release verification only. This job has no provider access.
+on:
+  push:
+    branches: ['release/0.18.0-experiences']
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    if: github.repository == 'echospirits/ohlq-field-crm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      DATABASE_URL: postgresql://test:test@127.0.0.1:5432/validation
+      DATABASE_ENVIRONMENT: development
+      APP_ENV: development
+      CRON_JOBS_ENABLED: 'false'
+      EMAIL_SEND_ENABLED: 'false'
+      EXPERIENCES_SYNC_ENABLED: 'false'
+      EXPERIENCES_TOAST_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Confirm the candidate and dependency lock
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(node -p 'require("./package.json").version')" = '0.18.0'
+          node --version
+          npm --version
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/prisma validate
+          ./node_modules/.bin/prisma generate
+      - name: Audit the selective release
+        run: npm run release:check -- --production-ref af34b5b359c845210683938220225c5fdd6fa285 --tst-ref HEAD
+      - name: Run application tests
+        run: npm test
+      - name: Check types
+        run: npm run typecheck
+      - name: Build the application with inactive providers
+        run: npm run build

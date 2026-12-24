@@ -62,7 +62,6 @@ export default async function FacebookAnalytics({ searchParams }: {
   const permalink = facebookPostLink(selected?.permalink_url);
 
   return <div className="analytics-workspace instagram-insights">
-    <Link className="analytics-back" href="/analytics">← Analytics</Link>
     <PageHeader title="Social Media Analytics"
       meta={page?.label}
       actions={page ? <a className="button secondary" href={href(page.id, range, selected?.id)}>Refresh metrics</a> : undefined} />

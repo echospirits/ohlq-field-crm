@@ -226,6 +226,8 @@ main .dashboard-details-content > .card { border: 0; border-radius: 0; box-shado
   .mobile-tabbar > a[aria-current="page"] { border-radius: 5px; color: var(--accent-2); background: var(--sage); }
   .mobile-more-menu { border-radius: 8px; }
   .mobile-more-menu a { min-height: 44px; }
+  .mobile-more-menu .app-nav-link { display: flex; align-items: center; gap: 8px; }
+  .mobile-more-menu .navigation-icon { width: 18px; height: 18px; }
   .mobile-more-menu > .mobile-more-visit { font-weight: 600; border-bottom: 1px solid var(--line); border-radius: 0; margin-bottom: 4px; }
   .nearby-accounts.section-disclosure .nearby-account-row strong { flex-basis: 100%; }
   .public-main { padding-bottom: 32px; }

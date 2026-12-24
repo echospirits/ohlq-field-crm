@@ -23,8 +23,6 @@ export const navigationItems: NavigationItem[] = [
   { key: 'opportunities', href: '/opportunities', label: 'Restaurant Opportunities', section: 'intelligence', featureKey: 'WHOLESALE_OPPORTUNITIES' },
   { key: 'agency-intelligence', href: '/agency-focus', label: 'Retail Intelligence', section: 'intelligence', featureKey: 'AGENCY_INTELLIGENCE' },
   { key: 'visits', href: '/visits', label: 'Visit History', mobileLabel: 'Visits', section: 'work', mobileOrder: 4 },
-  { key: 'analytics', href: '/analytics', label: 'Analytics', section: 'work', moreOrder: 1, featureKey: 'ANALYTICS' },
-  { key: 'production-forecasting', href: '/analytics/production', label: 'Forecasting', section: 'production', moreOrder: 1.1, featureKey: 'PRODUCTION_FORECASTING' },
   {
     key: 'accounts',
     href: '/search',

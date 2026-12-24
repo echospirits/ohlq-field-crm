@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Only the reporting fields are retained. Guest, card and employee data are stripped. */
+/** Only the reporting fields are retained. Guest and payment identity data are stripped. The assigned server reference is used transiently. */
 export type ToastMoney = string | number;
 export type ToastBusinessDateInput = string | number;
 export type ToastReportingGroup = 'BAR' | 'SPIRIT_SHOP' | 'OTHER' | 'UNMAPPED';
@@ -120,6 +120,7 @@ export const toastPaymentSchema: z.ZodType<ToastPayment, z.ZodTypeDef, unknown> 
 });
 
 export type ToastSelection = {
+  createdDate?: string | null;
   guid: string;
   item?: ToastReference | null;
   displayName?: string | null;
@@ -138,6 +139,7 @@ export type ToastSelection = {
   refundDetails?: ToastRefundDetails | null;
 };
 export const toastSelectionSchema: z.ZodType<ToastSelection, z.ZodTypeDef, unknown> = z.lazy(() => z.object({
+  createdDate: toastTimestampSchema.nullish(),
   guid: toastGuidSchema,
   item: referenceSchema.nullish(),
   displayName: z.string().max(2048).nullish(),
@@ -197,6 +199,7 @@ const checkSchema: z.ZodType<ToastCheck, z.ZodTypeDef, unknown> = z.object({
 });
 
 export type ToastOrder = {
+  server?: ToastReference | null;
   guid: string;
   businessDate: number;
   modifiedDate: string;
@@ -210,6 +213,7 @@ export type ToastOrder = {
   checks: ToastCheck[];
 };
 export const toastOrderSchema: z.ZodType<ToastOrder, z.ZodTypeDef, unknown> = z.object({
+  server: referenceSchema.nullish(),
   guid: toastGuidSchema,
   businessDate: toastBusinessDateSchema,
   modifiedDate: toastTimestampSchema,

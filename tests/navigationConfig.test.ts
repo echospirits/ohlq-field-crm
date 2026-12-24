@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { getInsightsNavigationItems, insightHref, isCurrentInsight, salesReport } from '../lib/analytics/reports';
 import {
   getAdministrationNavigationGroups,
   getIntelligenceNavigationItems,
@@ -11,7 +12,7 @@ import {
 test('desktop navigation keeps work and account areas intentionally grouped', () => {
   assert.deepEqual(
     getNavigationItems('work').map((item) => item.key),
-    ['home', 'worklist', 'visits', 'analytics'],
+    ['home', 'worklist', 'visits'],
   );
   assert.deepEqual(
     getNavigationItems('work').find((item) => item.key === 'home'),
@@ -24,8 +25,56 @@ test('desktop navigation keeps work and account areas intentionally grouped', ()
   assert.deepEqual(getNavigationItems('production').map(item => [item.label, item.href]), [
     ['Supplies', '/production-supplies'],
     ['Calculators', '/production-calculators'],
-    ['Forecasting', '/analytics/production'],
   ]);
+});
+
+const echo = { role: 'ADMIN', organizationId: 'org_echo_spirits' };
+const features = ['ANALYTICS', 'PRODUCTION_FORECASTING'];
+test('Insights provides direct links with no duplicate Analytics stop in Work or More', () => {
+  const reports = getInsightsNavigationItems(features, echo);
+  assert.deepEqual(reports.map(r => [r.label, r.href]), [
+    ['Sales Overview', '/analytics?view=sales'],
+    ['Account Performance', '/analytics?view=accounts'],
+    ['Activity & Effectiveness', '/analytics?view=activity'],
+    ['Experiences', '/analytics/experiences'],
+    ['Social Media Analytics', '/analytics/instagram'],
+    ['Production Forecasting', '/analytics/production'],
+  ]);
+  for (const item of [...getNavigationItems('work'), ...getMoreNavigationItems(true)]) {
+    assert.equal(item.href.startsWith('/analytics'), false);
+  }
+});
+
+test('Insights respects feature, organization and role boundaries', () => {
+  const allowed = (role: string, organizationId = echo.organizationId) =>
+    getInsightsNavigationItems(['ANALYTICS'], { role, organizationId }).map(i => i.key);
+  const general = ['insight-sales', 'insight-accounts', 'insight-activity'];
+  assert.deepEqual(allowed('USER'), general);
+  assert.deepEqual(allowed('ADMIN', 'other'), general);
+  assert.deepEqual(allowed('PLATFORM_ADMIN'), [...general, 'social']);
+  assert.deepEqual(getInsightsNavigationItems([], echo), []);
+  assert.deepEqual(getInsightsNavigationItems(features, null), []);
+  assert.deepEqual(getInsightsNavigationItems(features, { ...echo, role: 'TASTER' }), []);
+  assert.deepEqual(getInsightsNavigationItems(['PRODUCTION_FORECASTING'], echo).map(i => i.key), ['production-forecasting']);
+});
+
+test('highlight a single current report including deep links and preserve only shared filters', () => {
+  const items = getInsightsNavigationItems(features, echo);
+  const active = (path: string, query = '') => items.filter(i =>
+    isCurrentInsight(i, path, new URLSearchParams(query))).map(i => i.label);
+  assert.deepEqual(active('/analytics'), ['Sales Overview']);
+  assert.deepEqual(active('/analytics', 'view=bogus'), ['Sales Overview']);
+  assert.deepEqual(active('/analytics', 'view=activity'), ['Activity & Effectiveness']);
+  assert.deepEqual(active('/analytics/facebook'), ['Social Media Analytics']);
+  assert.deepEqual(active('/analytics/production/settings'), ['Production Forecasting']);
+  assert.deepEqual(active('/analytics/experiences', 'period=mtd'), ['Experiences']);
+  assert.deepEqual(active('/analytics/experiences-other'), []);
+  const query = new URLSearchParams('view=accounts&market=OH&product=One%26Two&preset=7&q=spirit&page=15&token=private');
+  const href = insightHref(items[2], '/analytics', query);
+  assert.equal(href, '/analytics?view=activity&preset=7&market=OH&product=One%26Two&q=spirit');
+  assert.equal(insightHref(items[3], '/analytics', query), '/analytics/experiences');
+  assert.equal(insightHref(items[1], '/analytics/experiences', query), '/analytics?view=accounts');
+  assert.equal(salesReport(['accounts', 'sales']).key, 'sales');
 });
 
 test('spirits calculators use core access independently of the two Production pilots', () => {

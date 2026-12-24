@@ -288,6 +288,23 @@ export function createToastReportingClient(options: ToastReportingClientOptions)
     return data;
   }
 
+  // Experiences only. Strip the labor response at the API boundary, including
+  // names, contact details, jobs and pay. Never cache or log the employee list.
+  async function fetchEmployeeReferences(restaurantGuid: string) {
+    const guid = validRestaurantGuid(restaurantGuid);
+    const references = z.array(z.object({
+      guid: toastGuidSchema.toLowerCase(),
+      v2EmployeeGuid: toastGuidSchema.toLowerCase().nullish(),
+      deleted: z.boolean(),
+    }).strip()).min(1).max(5000);
+    const { data, headers } = await get(requestUrl('/labor/v1/employees'), guid,
+      references, now() + limits.operationTimeoutMs);
+    if (headers.get('Toast-Next-Page-Token') || /\bnext\b/i.test(headers.get('Link') ?? '')) {
+      throw new ToastReportingApiError('INVALID_RESPONSE', 'Incomplete Toast employee references.');
+    }
+    return data;
+  }
+
   async function fetchCategories(restaurantGuid: string): Promise<ToastCategory[]> {
     const guid = validRestaurantGuid(restaurantGuid);
     const deadline = now() + limits.operationTimeoutMs;
@@ -430,7 +447,7 @@ export function createToastReportingClient(options: ToastReportingClientOptions)
     return { orders: [...orders.values()], payments };
   }
 
-  return { fetchRestaurant, fetchCategories, fetchOrdersByBusinessDate, fetchRefundOrdersByBusinessDate, fetchOrdersModified };
+  return { fetchRestaurant, fetchEmployeeReferences, fetchCategories, fetchOrdersByBusinessDate, fetchRefundOrdersByBusinessDate, fetchOrdersModified };
 }
 
 export type ToastReportingClient = ReturnType<typeof createToastReportingClient>;

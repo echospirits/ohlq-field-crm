@@ -138,6 +138,7 @@ function fixture() {
   let onPublish: ((input: ToastReportingPublicationInput) => void) | undefined;
   const sourceError = () => new ToastReportingApiError('HTTP', 'Synthetic provider body must not leak: secret=unsafe', 503);
   const client: ToastReportingClient = {
+    fetchEmployeeReferences: async () => { throw new Error('Venue sync must never read employees'); },
     fetchRestaurant: async guid => {
       events.push('api.restaurant'); if (failStage === 'restaurant') throw sourceError();
       return { ...structuredClone(restaurant), guid };

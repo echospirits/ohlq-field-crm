@@ -33,7 +33,7 @@ export default async function ProductionForecastPage({ searchParams }: { searchP
     canRefresh ? getForecastRefreshState(organizationId) : Promise.resolve(null),
   ]);
   const initial = Object.fromEntries(['q', 'market', 'confidence', 'sort'].flatMap(key => typeof query[key] === 'string' ? [[key, query[key]]] : []));
-  return <div className="analytics-workspace pf-page"><Link className="analytics-back" href="/analytics">← Analytics</Link><PageHeader title="Production Forecasting" actions={refreshState ? <ForecastRefreshControl key={organizationId} organizationId={organizationId} initialState={refreshState} /> : undefined} />
+  return <div className="analytics-workspace pf-page"><PageHeader title="Production Forecasting" actions={refreshState ? <ForecastRefreshControl key={organizationId} organizationId={organizationId} initialState={refreshState} /> : undefined} />
     <div className="pf-freshness" role="status"><strong>{run ? `${run.horizonStart} – ${run.horizonEnd}` : 'Awaiting first forecast snapshot'}</strong><span>Forecast data through {run?.dataThrough ?? 'unavailable'}{run ? ` · generated ${run.generatedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}</span>{run && run.horizonStart < today ? <span className="pf-warning">This saved horizon is stale. The next successful refresh will create new forecasts.</span> : null}</div>
     {latestImports.some(i => i.status !== 'COMPLETE') ? <p className="pf-warning" role="alert">The latest import for a source is incomplete or failed. Forecasts retain its last complete data. Review <a href="#forecast-sources">Sources and data quality</a> before planning.</p> : null}
     <DeliveryAvailability data={delivery} showSetup={isAdminRole(user.role)} />

@@ -28,6 +28,6 @@ export function AnalyticsFilters({ filters: f, products, markets }: { filters: F
       <label>Find a product<input type="search" value={productSearch} onChange={e => setProductSearch(e.target.value)} placeholder="Search name or item code" /></label>
       <div className="analytics-product-options"><Link href={analyticsHref(f, { product: '', page: 1 })}>All Organization products</Link>{products.filter(p => (f.market === 'all' || p.market === f.market) && `${p.name} ${p.code}`.toLowerCase().includes(productSearch.toLowerCase())).map(p => <Link key={p.key} href={analyticsHref(f, { product: p.key, page: 1 })} aria-current={p.key === f.product ? 'true' : undefined}>{p.name} <span className="muted">{p.code} · {p.market}</span></Link>)}</div>
     </details>
-    <Link href="/analytics">Reset filters</Link>
+    <Link href={`/analytics?view=${f.view}`}>Reset filters</Link>
   </div>;
 }

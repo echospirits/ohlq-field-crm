@@ -1,8 +1,11 @@
 'use client';
 
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { NavigationIcon } from './NavigationIcon';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { AnalyticsNavigation } from '../analytics/AnalyticsNavigation';
+import { isCurrentInsight, type InsightItem } from '../../lib/analytics/reports';
 import {
   getAdministrationNavigationGroups,
   getIntelligenceNavigationItems,
@@ -22,7 +25,6 @@ const mobileItems = getMobileNavigationItems();
 const isActivePath = (pathname: string, item: NavigationItem, useSectionMatch = false) => {
   if (item.href === '/') return pathname === '/';
   if (item.href === '/visits') return pathname === item.href;
-  if (item.key === 'analytics' && pathname.startsWith('/analytics/production')) return false;
   if (useSectionMatch && item.matchPrefixes) {
     return item.matchPrefixes.some(
       (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
@@ -98,7 +100,28 @@ function ProductionMenu({ enabledFeatures, isPlatformAdmin, isTaster = false, pa
   return <NavGroupLinks group={{ label: 'Production', items }} pathname={pathname} />;
 }
 
-export function AppSidebarNavigation({ enabledFeatures, isAdmin, isPlatformAdmin, isTaster }: { enabledFeatures: string[]; isAdmin: boolean; isPlatformAdmin: boolean; isTaster: boolean }) {
+type NavigationProps = {
+  enabledFeatures: string[];
+  isAdmin: boolean;
+  isPlatformAdmin: boolean;
+  isTaster: boolean;
+  insights: InsightItem[];
+};
+
+type InsightsProps = { items: InsightItem[]; pathname: string };
+
+function FilteredInsights(props: InsightsProps) {
+  const query = useSearchParams();
+  return <AnalyticsNavigation {...props} query={query} />;
+}
+
+function InsightsMenu(props: InsightsProps) {
+  const links = <AnalyticsNavigation {...props} />;
+  if (props.pathname !== '/analytics') return links;
+  return <Suspense fallback={links}><FilteredInsights {...props} /></Suspense>;
+}
+
+export function AppSidebarNavigation({ enabledFeatures, isAdmin, isPlatformAdmin, isTaster, insights }: NavigationProps) {
   const pathname = usePathname();
   const workItems = getNavigationItems('work', enabledFeatures, isPlatformAdmin);
   const accountItems = getNavigationItems('accounts', enabledFeatures);
@@ -126,11 +149,11 @@ export function AppSidebarNavigation({ enabledFeatures, isAdmin, isPlatformAdmin
         Log Visit
       </Link>
 
-      <NavGroupLinks group={{ label: 'My Work', items: workItems.filter((item) => item.key !== 'analytics') }} pathname={pathname} />
+      <NavGroupLinks group={{ label: 'My Work', items: workItems }} pathname={pathname} />
       <NavGroupLinks group={{ label: 'Accounts', items: accountItems }} pathname={pathname} />
       <ProductionMenu enabledFeatures={enabledFeatures} isPlatformAdmin={isPlatformAdmin} pathname={pathname} />
       <IntelligenceMenu enabledFeatures={enabledFeatures} isAdmin={isAdmin} isPlatformAdmin={isPlatformAdmin} pathname={pathname} />
-      <NavGroupLinks group={{ label: 'Insights', items: workItems.filter((item) => item.key === 'analytics') }} pathname={pathname} />
+      <InsightsMenu items={insights} pathname={pathname} />
       {!isAdmin && !isPlatformAdmin ? <NavLink item={{ href: '/admin/data-status', key: 'data-health', label: 'Data Status', section: 'utility' }} pathname={pathname} /> : null}
 
       {isAdmin || isPlatformAdmin ? <AdministrationMenu enabledFeatures={enabledFeatures} hasOrganizationAdminAccess={isAdmin} isPlatformAdmin={isPlatformAdmin} pathname={pathname} /> : null}
@@ -147,7 +170,6 @@ const getBreadcrumbs = (pathname: string): BreadcrumbItem[] => {
   const routeMap: Array<{ prefix: string; crumbs: BreadcrumbItem[] }> = [
     { prefix: '/production-supplies', crumbs: [{ href: '/production-supplies', label: 'Production Supplies' }] },
     { prefix: '/production-calculators', crumbs: [{ href: '/production-calculators', label: 'Spirits calculators' }] },
-    { prefix: '/analytics', crumbs: [{ href: '/analytics', label: 'Analytics' }] },
     { prefix: '/visits/new', crumbs: [{ href: '/visits/new', label: 'Log Visit' }] },
     { prefix: '/visits/confirmed', crumbs: [{ href: '/visits', label: 'Visits' }, { href: pathname, label: 'Confirmed' }] },
     { prefix: '/visits', crumbs: [{ href: '/visits', label: 'Visit History' }] },
@@ -177,8 +199,23 @@ const getBreadcrumbs = (pathname: string): BreadcrumbItem[] => {
   return [home, ...(match?.crumbs ?? [])];
 };
 
-export function AppBreadcrumbs({ isTaster }: { isTaster: boolean }) {
+function InsightBreadcrumbs({ pathname, items }: InsightsProps) {
+  const query = useSearchParams();
+  const current = items.find(item => isCurrentInsight(item, pathname, query));
+  return (
+    <nav aria-label="Breadcrumb" className="app-breadcrumbs">
+      <span><Link href="/">Home</Link></span>
+      <span><span aria-hidden="true">/</span>Insights</span>
+      {current ? <span><span aria-hidden="true">/</span><strong aria-current="page">{current.label}</strong></span> : null}
+    </nav>
+  );
+}
+
+export function AppBreadcrumbs({ isTaster, insights }: { isTaster: boolean; insights: InsightItem[] }) {
   const pathname = usePathname();
+  if (!isTaster && (pathname === '/analytics' || pathname.startsWith('/analytics/'))) {
+    return <Suspense fallback={null}><InsightBreadcrumbs items={insights} pathname={pathname} /></Suspense>;
+  }
   const breadcrumbs = isTaster ? [] : getBreadcrumbs(pathname);
 
   if (breadcrumbs.length === 0) return null;
@@ -198,7 +235,7 @@ export function AppBreadcrumbs({ isTaster }: { isTaster: boolean }) {
   );
 }
 
-export function MobileTabbar({ enabledFeatures, isAdmin, isPlatformAdmin, isTaster }: { enabledFeatures: string[]; isAdmin: boolean; isPlatformAdmin: boolean; isTaster: boolean }) {
+export function MobileTabbar({ enabledFeatures, isAdmin, isPlatformAdmin, isTaster, insights }: NavigationProps) {
   const pathname = usePathname();
   const moreItems = getMoreNavigationItems(isAdmin, enabledFeatures, isPlatformAdmin);
 
@@ -219,6 +256,7 @@ export function MobileTabbar({ enabledFeatures, isAdmin, isPlatformAdmin, isTast
           <Link className="app-nav-link mobile-more-visit" href="/visits/new" aria-current={pathname === '/visits/new' ? 'page' : undefined}><NavigationIcon name="plus" /><span>Log visit</span></Link>
           <ProductionMenu enabledFeatures={enabledFeatures} isPlatformAdmin={isPlatformAdmin} pathname={pathname} />
           <IntelligenceMenu enabledFeatures={enabledFeatures} isAdmin={isAdmin} isPlatformAdmin={isPlatformAdmin} pathname={pathname} />
+          <InsightsMenu items={insights} pathname={pathname} />
           {moreItems.filter(item => item.section !== 'production').map((item) => (
             <NavLink item={item} key={item.key} pathname={pathname} />
           ))}

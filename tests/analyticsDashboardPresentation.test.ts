@@ -4,18 +4,29 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AnalyticsNavigation } from '../app/analytics/AnalyticsNavigation';
 import { AnalyticsTrendChart } from '../app/analytics/AnalyticsTrendChart';
-import { parseFilters } from '../lib/analytics/model';
+import { getInsightsNavigationItems } from '../lib/analytics/reports';
 
 test('the analytics report navigation exposes Social Media Analytics on every view when permitted', () => {
   for (const view of ['sales', 'accounts', 'activity']) {
-    const filters = parseFilters({ view, market: 'OH', preset: '7' }, '2026-12-11');
-    const render = (social: boolean) => renderToStaticMarkup(createElement(AnalyticsNavigation, { filters, social, forecasting: false }));
+    const query = new URLSearchParams({ view, market: 'OH', preset: '7' });
+    const render = (social: boolean) => renderToStaticMarkup(createElement(AnalyticsNavigation, {
+      query,
+      pathname: '/analytics',
+      items: getInsightsNavigationItems(['ANALYTICS'], { role: social ? 'ADMIN' : 'USER', organizationId: 'org_echo_spirits' }),
+    }));
     const authorized = render(true);
-    assert.match(authorized, /href="\/analytics\/instagram">Social Media Analytics/);
+    assert.match(authorized, /href="\/analytics\/instagram"/);
+    assert.match(authorized, />Social Media Analytics</);
+    assert.match(authorized, />Insights</);
+    assert.doesNotMatch(authorized, />Analytics</);
     assert.match(authorized, /preset=7[^"]*market=OH/);
     assert.equal((authorized.match(/aria-current="page"/g) ?? []).length, 1);
     assert.doesNotMatch(render(false), /\/analytics\/instagram/);
   }
+});
+
+test('Insights hides its group when no reports are available', () => {
+  assert.equal(renderToStaticMarkup(createElement(AnalyticsNavigation, { items: [], pathname: '/' })), '');
 });
 
 test('trend chart keeps sales corrections and unavailable periods distinct in its points and readout', () => {

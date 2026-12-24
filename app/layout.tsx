@@ -5,6 +5,7 @@ import { APP_COMPANY, APP_DESCRIPTION, APP_NAME } from '../lib/appBrand';
 import { isAdminRole, isTasterRole } from '../lib/userAccess';
 import { getOrganizationContext, getOrganizationFeatures } from '../lib/organizations';
 import { ECHO_ORGANIZATION_ID } from '../lib/echoAccess';
+import { getInsightsNavigationItems } from '../lib/analytics/reports';
 import Link from 'next/link';
 import { AppBreadcrumbs, AppSidebarNavigation, MobileTabbar } from './components/AppNavigation';
 import { GlobalSearchForm } from './components/GlobalSearchForm';
@@ -48,6 +49,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const organizationContext = user ? await getOrganizationContext(user) : null;
   const enabledFeatures = organizationContext ? [...await getOrganizationFeatures(organizationContext.organizationId)].filter(key => key !== 'PRODUCTION_SUPPLIES' || Boolean(user && hasSupplyAccess(user, readSupplySettings(organizationContext.organization.crmPreferences)))) : [];
   const isPlatformAdmin = false;
+  const insights = getInsightsNavigationItems(enabledFeatures, user);
   const isAdmin = Boolean(user && isAdminRole(user.role) && (!isPlatformAdmin || organizationContext));
   const tenantAppName = organizationContext?.organization.appName || APP_NAME;
   const tenantCompany = organizationContext?.organization.displayName || APP_COMPANY;
@@ -79,7 +81,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <strong>{tenantAppName}</strong>
                 <span>{tenantCompany}</span>
               </div>
-              <AppSidebarNavigation enabledFeatures={enabledFeatures} isAdmin={isAdmin} isPlatformAdmin={isPlatformAdmin} isTaster={isTaster} />
+              <AppSidebarNavigation insights={insights} enabledFeatures={enabledFeatures} isAdmin={isAdmin} isPlatformAdmin={isPlatformAdmin} isTaster={isTaster} />
               <div className="user-card">
                 <span className="sr-only">Signed in as</span>
                 <strong>{getUserDisplayName(user)}</strong>
@@ -96,11 +98,11 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             </aside>
             <main id="main-content">
               {!isTaster ? <header className="app-desktop-topbar"><GlobalSearchForm compact /><Link href="/profile">{getUserDisplayName(user)}</Link></header> : null}
-              <AppBreadcrumbs isTaster={isTaster} />
+              <AppBreadcrumbs insights={insights} isTaster={isTaster} />
               <ActionNotice />
               {children}
             </main>
-            <MobileTabbar enabledFeatures={enabledFeatures} isAdmin={isAdmin} isPlatformAdmin={isPlatformAdmin} isTaster={isTaster} />
+            <MobileTabbar insights={insights} enabledFeatures={enabledFeatures} isAdmin={isAdmin} isPlatformAdmin={isPlatformAdmin} isTaster={isTaster} />
           </>
         ) : (
           <main className="public-main" id="main-content">{children}</main>
