@@ -1,0 +1,46 @@
+name: Publish the verified Neat 0.18.0 release
+on:
+  push:
+    branches: ['release-record/neat-0.18.0']
+permissions: {}
+jobs:
+  release:
+    if: github.repository == 'echospirits/ohlq-field-crm' && github.event.created == true && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Verify the deployed commit and publish only v0.18.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo='echospirits/ohlq-field-crm'
+          deployed='4ee66801c7b0bc28456dfb613d7f94050d70a7ee'
+          test "$(gh api "repos/$repo/commits/$GITHUB_SHA" --jq '.parents | map(.sha) | join(",")')" = "$deployed"
+          test "$(gh api "repos/$repo/commits/main" --jq '.sha')" = "$deployed"
+          test "$(gh api "repos/$repo/releases/latest" --jq '.tag_name')" = 'v0.17.1'
+          test "$(gh api "repos/$repo/git/matching-refs/tags/v0.18.0" --jq 'length')" = 0
+          gh release create v0.18.0 --repo "$repo" --target "$deployed" --latest \
+            --title 'Neat 0.18.0 — Experiences and direct Insights navigation' --notes-file - <<'NOTES'
+          ## New
+
+          Echo administrators with Analytics access can open Experiences from Insights. The report covers Distillery Tours, public and private Bottle Your Own Bourbon sessions, Prepaid Passes, weekday utilization and the next 30 days of bookings.
+
+          ## Improved
+
+          Open individual reports directly under Insights on desktop or under More on mobile. Existing Analytics links, filters and access rules continue to work.
+
+          ## Fixed
+
+          Verified Groupon payments contribute to tour revenue once by redemption date. Pass bookings count toward capacity. Guide sales remain pending until verified.
+
+          ## Release verification
+
+          The production database migration, report readback, application health and signed-out access checks passed. All 1,768 tests passed along with the clean install, type check and application build. Mobile and desktop checks used the deployed report data.
+
+          Experiences launches with a dated snapshot. Its optional scheduled refresh remains off and Groupon updates are manual. The existing hospitality schedule is unchanged.
+          NOTES
+          test "$(gh api "repos/$repo/git/ref/tags/v0.18.0" --jq '.object.sha')" = "$deployed"
